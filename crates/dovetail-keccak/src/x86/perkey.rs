@@ -4,9 +4,10 @@
 
 use super::State1600;
 use std::arch::x86_64::{
-    __m128i, __m256i, __m512i, _mm256_add_epi64, _mm256_and_si256, _mm256_cvtepu32_epi64,
-    _mm256_mul_epu32, _mm256_set1_epi64x, _mm256_srlv_epi64, _mm512_add_epi64, _mm512_and_si512,
-    _mm512_cvtepu32_epi64, _mm512_mul_epu32, _mm512_set1_epi64, _mm512_srlv_epi64,
+    __m256i, __m512i, _mm256_add_epi64, _mm256_and_si256, _mm256_cvtepu32_epi64,
+    _mm256_loadu_si256, _mm256_mul_epu32, _mm256_set1_epi64x, _mm256_srlv_epi64, _mm512_add_epi64,
+    _mm512_and_si512, _mm512_cvtepu32_epi64, _mm512_mul_epu32, _mm512_set1_epi64, _mm512_set_epi64,
+    _mm512_srlv_epi64, _mm_loadu_si128,
 };
 
 type Planes = [[u32; 256]; 6];
@@ -83,17 +84,30 @@ impl<const N: usize> KeyBatch<N> {
     }
 }
 
+/// Load a 40-bit little-endian group at `bytes[off..off+5]` into the low 40 bits of a `u64`.
+/// When `off + 8 <= 320`, reads one unaligned `u64` (top 24 bits are masked off after shifting).
+#[inline]
+fn load_group40(bytes: &[u8; 320], off: usize) -> i64 {
+    if off + 8 <= 320 {
+        let mut buf = [0u8; 8];
+        buf.copy_from_slice(&bytes[off..off + 8]);
+        u64::from_le_bytes(buf).cast_signed()
+    } else {
+        let g = &bytes[off..off + 5];
+        u64::from_le_bytes([g[0], g[1], g[2], g[3], g[4], 0, 0, 0]).cast_signed()
+    }
+}
+
 // Each 64-bit lane carries one zero-extended factor in its low half.
 // All reads use fixed-size arrays. No packed load crosses the last byte.
 macro_rules! products {
-    ($isa:literal, $n:tt, $v:ty, $half:ty, $widen:ident, $shift:ident, $and:ident,
-     $mul:ident, $add:ident, $splat:ident) => {
+    ($isa:literal, $n:tt, $v:ty, $load_half:ident, $widen:ident, $load_packed:ident,
+     $shift:ident, $and:ident, $mul:ident, $add:ident, $splat:ident) => {
         #[target_feature(enable = $isa)]
         #[inline]
-        fn widen(words: [u32; $n]) -> $v {
-            // SAFETY: the integer array and the half-width SIMD register
-            // have identical sizes and admit every bit pattern.
-            $widen(unsafe { std::mem::transmute::<[u32; $n], $half>(words) })
+        fn widen_slice(words: &[u32; $n]) -> $v {
+            // SAFETY: `$n * 4` matches the unaligned half-width load `$load_half`.
+            $widen(unsafe { $load_half(words.as_ptr().cast()) })
         }
 
         #[target_feature(enable = $isa)]
@@ -101,26 +115,24 @@ macro_rules! products {
             const Q: u32 = 8_380_417;
             debug_assert!(weights.iter().flatten().all(|&w| w < Q));
             let shifts = pack(std::array::from_fn(|i| [0, 10, 20, 30][i % 4]));
+            let mask10 = $splat(1023);
             let mut acc = [$splat(0); 6];
             for chunk in 0..256 / $n {
                 let values = match input {
                     Input::Matrix(poly) => {
-                        let words = poly.as_chunks::<$n>().0[chunk].map(i32::cast_unsigned);
-                        debug_assert!(words.iter().all(|&w| w < Q));
-                        widen(words)
+                        let slice = &poly.as_chunks::<$n>().0[chunk];
+                        debug_assert!(slice.iter().all(|&w| w >= 0 && (w as u32) < Q));
+                        // SAFETY: `[i32; $n]` has identical layout to `[u32; $n]` and
+                        // non-negative ML-DSA coefficients are already canonical `u32`.
+                        $widen(unsafe { $load_half(slice.as_ptr().cast()) })
                     }
                     Input::Packed(bytes) => {
-                        // Broadcast each 40-bit group to four adjacent lanes.
-                        let groups = bytes.as_chunks::<5>().0;
-                        let words = std::array::from_fn(|i| {
-                            let [a, b, c, d, e] = groups[(chunk * $n + i) / 4];
-                            u64::from_le_bytes([a, b, c, d, e, 0, 0, 0])
-                        });
-                        $and($shift(pack(words), shifts), $splat(1023))
+                        // Broadcast each 40-bit group to four adjacent lanes, then shift & mask.
+                        $and($shift($load_packed(bytes, chunk), shifts), mask10)
                     }
                 };
                 for (dst, plane) in acc.iter_mut().zip(weights) {
-                    let factors = widen(plane.as_chunks::<$n>().0[chunk]);
+                    let factors = widen_slice(&plane.as_chunks::<$n>().0[chunk]);
                     let products = $mul(values, factors);
                     // At most 64 products per lane before the horizontal sum.
                     debug_assert!(unpack(products).into_iter().all(|p| p < 1_u64 << 46));
@@ -144,14 +156,41 @@ macro_rules! products {
     };
 }
 
+#[target_feature(enable = "avx2")]
+#[inline]
+fn load_packed_avx2(bytes: &[u8; 320], chunk: usize) -> __m256i {
+    _mm256_set1_epi64x(load_group40(bytes, chunk * 5))
+}
+
+#[target_feature(enable = "avx512f")]
+#[inline]
+fn load_packed_avx512(bytes: &[u8; 320], chunk: usize) -> __m512i {
+    let w0 = load_group40(bytes, chunk * 10);
+    let w1 = load_group40(bytes, chunk * 10 + 5);
+    _mm512_set_epi64(w1, w1, w1, w1, w0, w0, w0, w0)
+}
+
 macro_rules! kernel {
     ($module:ident, $isa:literal, $n:tt, $v:ty, $splat:ident,
-     $half:ty, $widen:ident, $shift:ident, $and:ident, $mul:ident, $add:ident) => {
+     $load_half:ident, $widen:ident, $load_packed:ident,
+     $shift:ident, $and:ident, $mul:ident, $add:ident) => {
         mod $module {
             use super::*;
             use crate::x86::$module::{load, pack, permute, store, unpack};
 
-            products!($isa, $n, $v, $half, $widen, $shift, $and, $mul, $add, $splat);
+            products!(
+                $isa,
+                $n,
+                $v,
+                $load_half,
+                $widen,
+                $load_packed,
+                $shift,
+                $and,
+                $mul,
+                $add,
+                $splat
+            );
 
             #[target_feature(enable = $isa)]
             pub(super) fn run(job: Job<'_, $n>) {
@@ -176,8 +215,9 @@ kernel!(
     4,
     __m256i,
     _mm256_set1_epi64x,
-    __m128i,
+    _mm_loadu_si128,
     _mm256_cvtepu32_epi64,
+    load_packed_avx2,
     _mm256_srlv_epi64,
     _mm256_and_si256,
     _mm256_mul_epu32,
@@ -189,8 +229,9 @@ kernel!(
     8,
     __m512i,
     _mm512_set1_epi64,
-    __m256i,
+    _mm256_loadu_si256,
     _mm512_cvtepu32_epi64,
+    load_packed_avx512,
     _mm512_srlv_epi64,
     _mm512_and_si512,
     _mm512_mul_epu32,

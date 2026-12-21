@@ -6,7 +6,7 @@ use dovetail_mldsa_arith::extension::{add_residues, scale_plane_slices, wide_rou
 
 #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
 use dovetail_mldsa_arith::extension::neon as wide_kernels;
-#[cfg(all(target_arch = "x86_64", not(target_feature = "avx2")))]
+#[cfg(target_arch = "x86_64")]
 use dovetail_mldsa_arith::extension::x86_rt as wide_kernels;
 
 // Check the dimensions even on targets that never compile the x86 kernels.
@@ -67,7 +67,7 @@ pub(super) fn dispatch_init_backward_diffs<const K: usize, const DISPATCH: bool>
     d: &mut [[u32; RING_DEGREE]; WIDE_FOLD],
 ) {
     #[cfg(any(
-        all(target_arch = "x86_64", not(target_feature = "avx2")),
+        target_arch = "x86_64",
         all(target_arch = "aarch64", target_feature = "neon")
     ))]
     if DISPATCH && K == wide_round::MODULE_K {
@@ -97,7 +97,7 @@ pub(super) fn dispatch_step_backward_diffs<const K: usize, const DISPATCH: bool>
     d: &mut [[u32; RING_DEGREE]; WIDE_FOLD],
 ) {
     #[cfg(any(
-        all(target_arch = "x86_64", not(target_feature = "avx2")),
+        target_arch = "x86_64",
         all(target_arch = "aarch64", target_feature = "neon")
     ))]
     if DISPATCH && K == wide_round::MODULE_K {
@@ -134,7 +134,7 @@ pub(super) fn dispatch_fold_block_wide<const K: usize, const DISPATCH: bool>(
     dst: &mut [&mut [u32]; DEGREE],
 ) {
     #[cfg(any(
-        all(target_arch = "x86_64", not(target_feature = "avx2")),
+        target_arch = "x86_64",
         all(target_arch = "aarch64", target_feature = "neon")
     ))]
     if DISPATCH && K == wide_round::MODULE_K {

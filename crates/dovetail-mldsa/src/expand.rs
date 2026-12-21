@@ -366,43 +366,14 @@ fn append_ntt_words(poly: &mut Coefficients, filled: &mut usize, words: &[u64; R
     }
 }
 
+#[allow(unsafe_code)]
+mod simd;
+
 /// Write accepted candidates in stream order, leaving the rest of the
 /// destination untouched even if the last candidate is rejected.
+#[inline]
 fn write_ntt_block(accepted: &mut [i32; BLOCK_CANDIDATES], words: &[u64; RATE_WORDS]) -> usize {
-    const MASK: u64 = (1 << 23) - 1;
-    let mut count = 0;
-    // `RATE_WORDS` is a multiple of three, so the chunks are the whole block.
-    for &[a, b, c] in words.as_chunks::<3>().0 {
-        let candidates = [
-            a,
-            a >> 24,
-            (a >> 48) | (b << 16),
-            b >> 8,
-            b >> 32,
-            (b >> 56) | (c << 8),
-            c >> 16,
-            c >> 40,
-        ]
-        .map(|candidate| (candidate & MASK) as u32);
-        // `count` is at most the number of candidates read before these
-        // eight, so every write below stays inside the buffer.
-        let passing: usize = candidates
-            .iter()
-            .map(|&value| usize::from(value < crate::params::Q))
-            .sum();
-        if passing == candidates.len() {
-            accepted[count..count + passing].copy_from_slice(&candidates.map(|value| value as i32));
-            count += passing;
-        } else {
-            for value in candidates {
-                if value < crate::params::Q {
-                    accepted[count] = value as i32;
-                    count += 1;
-                }
-            }
-        }
-    }
-    count
+    simd::write_ntt_block(accepted, words)
 }
 
 /// The walk over the bytes of one rate block, candidate by candidate: the
