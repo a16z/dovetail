@@ -718,6 +718,9 @@ impl PackedProjection {
 
 mod forward;
 
+#[cfg(all(target_arch = "aarch64", target_os = "macos", target_endian = "little"))]
+mod sme2;
+
 #[cfg(test)]
 mod tests;
 
