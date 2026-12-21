@@ -419,29 +419,22 @@ pub fn contract_slices_groups_and_bridge(
     match x86_contract_level() {
         X86ContractLevel::Avx512 => {
             // SAFETY: AVX-512F/VL/BW/VBMI/GFNI checked by `x86_contract_level()`, inputs validated.
-            return Ok(unsafe {
-                x86::contract_slices_groups_and_bridge(
-                    words,
-                    records,
-                    slice_indices,
-                    group_weights,
-                    e1,
-                    e2,
-                )
-            });
+            let groups =
+                unsafe { x86::contract_slices_groups(words, records, slice_indices, group_weights) };
+            // SAFETY: same validated inputs and feature check.
+            let bridge =
+                unsafe { x86::contract_slices_bridge(words, records, slice_indices, e1, e2) };
+            return Ok((groups, bridge));
         }
         X86ContractLevel::Avx2 => {
             // SAFETY: AVX2 checked by `x86_contract_level()`, inputs validated.
-            return Ok(unsafe {
-                avx2::contract_slices_groups_and_bridge(
-                    words,
-                    records,
-                    slice_indices,
-                    group_weights,
-                    e1,
-                    e2,
-                )
-            });
+            let groups = unsafe {
+                avx2::contract_slices_groups(words, records, slice_indices, group_weights)
+            };
+            // SAFETY: same validated inputs and feature check.
+            let bridge =
+                unsafe { avx2::contract_slices_bridge(words, records, slice_indices, e1, e2) };
+            return Ok((groups, bridge));
         }
         X86ContractLevel::Portable => {}
     }
@@ -644,6 +637,9 @@ mod x86 {
         for group in 0..16_usize {
             let off = 4 * group;
             let q = u32::from_le(masks_ptr.add(off).cast::<u32>().read_unaligned());
+            if q == 0 {
+                continue;
+            }
             let m0 = (q & 0xff) as usize;
             let m1 = ((q >> 8) & 0xff) as usize;
             let m2 = ((q >> 16) & 0xff) as usize;
@@ -682,6 +678,9 @@ mod x86 {
         for group in 0..16_usize {
             let off = 4 * group;
             let q = u32::from_le(masks_ptr.add(off).cast::<u32>().read_unaligned());
+            if q == 0 {
+                continue;
+            }
             let m0 = (q & 0xff) as usize;
             let m1 = ((q >> 8) & 0xff) as usize;
             let m2 = ((q >> 16) & 0xff) as usize;
@@ -938,182 +937,11 @@ mod x86 {
         let out: Vec<E> = slice_indices.iter().map(run).collect();
         out
     }
-
-    #[target_feature(enable = "avx512f")]
-    #[allow(clippy::cast_possible_wrap)]
-    unsafe fn build_shared_group_luts_avx512(
-        group_weights: &[&[E]],
-        octets: usize,
-    ) -> Vec<[[u64; 2]; 256]> {
-        let groups = group_weights.len();
-        let count = groups * octets;
-        let build = |i: usize| {
-            let g = i / octets;
-            let oct = i % octets;
-            let modulus = _mm512_set1_epi64(MODULUS as i64);
-            // SAFETY: caller verified AVX-512F.
-            unsafe { build_packed_lut_avx512(&group_weights[g][oct * 8..oct * 8 + 8], modulus) }
-        };
-        #[cfg(feature = "parallel")]
-        {
-            (0..count).into_par_iter().map(build).collect()
-        }
-        #[cfg(not(feature = "parallel"))]
-        {
-            (0..count).map(build).collect()
-        }
-    }
-
-    /// Single-pass fused AVX-512 contraction: reads each 512-record bridge octet once for
-    /// both group and bridge contractions using shared group LUTs and GFNI 8x64 transposes.
-    #[target_feature(enable = "avx512f,avx512vl,avx512bw,avx512vbmi,gfni")]
-    #[allow(clippy::cast_possible_wrap)]
-    unsafe fn contract_fused_one_slice(
-        rows: &[u64],
-        octets: usize,
-        groups: usize,
-        shared_luts: &[[[u64; 2]; 256]],
-        e1: &[E],
-        e2_luts: &[(usize, [[u64; 2]; 256])],
-    ) -> (Vec<[E; SLICE_RECORD_BITS]>, E) {
-        let eps = _mm512_set1_epi64(EPSILON as i64);
-        let t_idx = _mm512_loadu_si512(TRANSPOSE.as_ptr().cast());
-        let basis = _mm512_set1_epi64(0x8040_2010_0804_0201_u64 as i64);
-
-        let mut group_acc = vec![[[0_u64; 2]; SLICE_RECORD_BITS]; groups];
-        let mut bridge_acc = vec![[[0_u64; 2]; SLICE_RECORD_BITS]; BRIDGE_LOW_RECORDS];
-        let mut bridge_nonzero = [false; BRIDGE_LOW_RECORDS];
-        let mut cols = [[[0_u64; 8]; SLICE_RECORD_WORDS]; BRIDGE_LOW_RECORDS];
-
-        for (b_oct, (row_count, e2_lut)) in e2_luts.iter().enumerate() {
-            let t_hi_base = b_oct * 8;
-            let rec_count = row_count * BRIDGE_LOW_RECORDS;
-            let rec_start = t_hi_base * BRIDGE_LOW_RECORDS;
-            let mut any_in_bridge_oct = false;
-
-            for local_oct in 0..(rec_count / 8) {
-                let oct = (rec_start / 8) + local_oct;
-                let t0 = oct * 8;
-                let hi = local_oct / (BRIDGE_LOW_RECORDS / 8);
-                let lo_base = (local_oct % (BRIDGE_LOW_RECORDS / 8)) * 8;
-                for word_idx in 0..SLICE_RECORD_WORDS {
-                    let r: [u64; 8] =
-                        core::array::from_fn(|k| rows[(t0 + k) * SLICE_RECORD_WORDS + word_idx]);
-                    let any = r[0] | r[1] | r[2] | r[3] | r[4] | r[5] | r[6] | r[7];
-                    if any == 0 {
-                        for k in 0..8 {
-                            cols[lo_base + k][word_idx][hi] = 0;
-                        }
-                        continue;
-                    }
-                    any_in_bridge_oct = true;
-                    for k in 0..8 {
-                        cols[lo_base + k][word_idx][hi] = r[k];
-                    }
-                    let masks = transpose(&r, t_idx, basis);
-                    let cb = word_idx * 64;
-                    if groups == 3 {
-                        let [a0, a1, a2] = group_acc.as_mut_slice() else {
-                            unreachable!()
-                        };
-                        accumulate_word_packed_3(
-                            &masks,
-                            &shared_luts[oct],
-                            &shared_luts[octets + oct],
-                            &shared_luts[2 * octets + oct],
-                            &mut a0[cb..cb + 64],
-                            &mut a1[cb..cb + 64],
-                            &mut a2[cb..cb + 64],
-                            eps,
-                        );
-                    } else {
-                        for (g, acc_g) in group_acc.iter_mut().enumerate() {
-                            accumulate_word_packed(
-                                &masks,
-                                &shared_luts[g * octets + oct],
-                                &mut acc_g[cb..cb + 64],
-                                eps,
-                            );
-                        }
-                    }
-                }
-            }
-            if !any_in_bridge_oct {
-                continue;
-            }
-            if *row_count < 8 {
-                for col in &mut cols {
-                    for word in col.iter_mut() {
-                        word[*row_count..8].fill(0);
-                    }
-                }
-            }
-            for (t_lo, col) in cols.iter().enumerate() {
-                let dst = &mut bridge_acc[t_lo];
-                for (word_idx, r) in col.iter().enumerate() {
-                    if (r[0] | r[1] | r[2] | r[3] | r[4] | r[5] | r[6] | r[7]) == 0 {
-                        continue;
-                    }
-                    bridge_nonzero[t_lo] = true;
-                    let masks = transpose(r, t_idx, basis);
-                    let cb = word_idx * 64;
-                    accumulate_word_packed(&masks, e2_lut, &mut dst[cb..cb + 64], eps);
-                }
-            }
-        }
-
-        let group_out: Vec<[E; SLICE_RECORD_BITS]> = group_acc
-            .into_iter()
-            .map(|a| core::array::from_fn(|i| E::new(canonicalize(a[i][0]), canonicalize(a[i][1]))))
-            .collect();
-
-        let mut bridge_total = E::zero();
-        let mut row_vals = [E::zero(); SLICE_RECORD_BITS];
-        for t_lo in 0..BRIDGE_LOW_RECORDS {
-            if !bridge_nonzero[t_lo] {
-                continue;
-            }
-            let acc_row = &bridge_acc[t_lo];
-            for i in 0..SLICE_RECORD_BITS {
-                row_vals[i] = E::new(canonicalize(acc_row[i][0]), canonicalize(acc_row[i][1]));
-            }
-            let e1_row = &e1[t_lo * SLICE_RECORD_BITS..(t_lo + 1) * SLICE_RECORD_BITS];
-            bridge_total += crate::extension_kernels::dot_one(&row_vals, e1_row);
-        }
-        (group_out, bridge_total)
-    }
-
-    pub(super) unsafe fn contract_slices_groups_and_bridge(
-        words: &[u64],
-        records: usize,
-        slice_indices: &[usize],
-        group_weights: &[&[E]],
-        e1: &[E],
-        e2: &[E],
-    ) -> GroupsAndBridge {
-        let octets = records / 8;
-        let groups = group_weights.len();
-        let slice_words = records * SLICE_RECORD_WORDS;
-        // SAFETY: caller verified AVX-512F/VL/BW/VBMI/GFNI.
-        let shared_luts = unsafe { build_shared_group_luts_avx512(group_weights, octets) };
-        // SAFETY: caller verified AVX-512F.
-        let e2_luts = unsafe { build_e2_luts_avx512(e2) };
-        let run = |&slice_idx: &usize| {
-            let rows = &words[slice_idx * slice_words..(slice_idx + 1) * slice_words];
-            // SAFETY: caller verified AVX-512F/VL/BW/VBMI/GFNI and slice bounds.
-            unsafe { contract_fused_one_slice(rows, octets, groups, &shared_luts, e1, &e2_luts) }
-        };
-        #[cfg(feature = "parallel")]
-        let pairs: Vec<_> = slice_indices.par_iter().map(run).collect();
-        #[cfg(not(feature = "parallel"))]
-        let pairs: Vec<_> = slice_indices.iter().map(run).collect();
-        pairs.into_iter().unzip()
-    }
 }
 
 #[cfg(target_arch = "x86_64")]
 #[allow(unsafe_code)]
-mod avx2;
+pub(crate) mod avx2;
 
 #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
 #[allow(unsafe_code)]

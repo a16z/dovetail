@@ -89,7 +89,8 @@ mod x86 {
         _mm256_movemask_ps, _mm256_permutexvar_epi8, _mm256_set1_epi32, _mm256_set_epi64x,
         _mm256_set_m128i, _mm256_shuffle_epi8, _mm256_storeu_si256, _mm512_and_si512,
         _mm512_cmplt_epu32_mask, _mm512_loadu_si512, _mm512_mask_compressstoreu_epi32,
-        _mm512_permutexvar_epi8, _mm512_set1_epi32, _mm_loadu_si128, _mm_srli_si128,
+        _mm512_permutexvar_epi8, _mm512_set1_epi32, _mm512_storeu_si512, _mm_loadu_si128,
+        _mm_srli_si128,
     };
     use std::sync::OnceLock;
 
@@ -199,8 +200,15 @@ mod x86 {
                 let unpacked = _mm512_permutexvar_epi8(idx512, raw);
                 let cands = _mm512_and_si512(unpacked, mask23_512);
                 let pass = _mm512_cmplt_epu32_mask(cands, q512);
-                _mm512_mask_compressstoreu_epi32(dst.add(count).cast(), pass, cands);
-                count += pass.count_ones() as usize;
+                if pass == 0xffff {
+                    // 98.4% of 16-candidate chunks pass all lanes; avoid microcoded
+                    // memory-destination `vpcompressd` on AMD Zen 4.
+                    _mm512_storeu_si512(dst.add(count).cast(), cands);
+                    count += 16;
+                } else {
+                    _mm512_mask_compressstoreu_epi32(dst.add(count).cast(), pass, cands);
+                    count += pass.count_ones() as usize;
+                }
             }
 
             // Final 8 candidates occupy bytes 144..168 (words[18..21]).
@@ -214,8 +222,13 @@ mod x86 {
             let unpacked = _mm256_permutexvar_epi8(idx256, raw256);
             let cands = _mm256_and_si256(unpacked, _mm256_set1_epi32(0x007f_ffff));
             let pass = _mm256_cmplt_epu32_mask(cands, _mm256_set1_epi32(Q as i32));
-            _mm256_mask_compressstoreu_epi32(dst.add(count).cast(), pass, cands);
-            count += pass.count_ones() as usize;
+            if pass == 0xff {
+                _mm256_storeu_si256(dst.add(count).cast(), cands);
+                count += 8;
+            } else {
+                _mm256_mask_compressstoreu_epi32(dst.add(count).cast(), pass, cands);
+                count += pass.count_ones() as usize;
+            }
             count
         }
     }
