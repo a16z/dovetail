@@ -362,7 +362,7 @@ fn forward_near_step(first: &mut [i32; LANES], second: &mut [i32; LANES], twiddl
         );
         let lo2 = vaddq_s32(x2, t2); // [0', 1', 4', 5']
         let hi2 = vsubq_s32(x2, t2); // [2', 3', 6', 7']
-        // Distance 1: x1 = [0', 4', 2', 6'], y1 = [1', 5', 3', 7'].
+                                     // Distance 1: x1 = [0', 4', 2', 6'], y1 = [1', 5', 3', 7'].
         let x1 = vuzp1q_s32(lo2, hi2);
         let y1 = vuzp2q_s32(lo2, hi2);
         let t1 = montgomery_mul_lanes(
@@ -374,8 +374,14 @@ fn forward_near_step(first: &mut [i32; LANES], second: &mut [i32; LANES], twiddl
         let odd = vsubq_s32(x1, t1); // [1'', 5'', 3'', 7'']
         let p0 = vreinterpretq_s64_s32(vzip1q_s32(even, odd)); // [0'', 1'', 4'', 5'']
         let p1 = vreinterpretq_s64_s32(vzip2q_s32(even, odd)); // [2'', 3'', 6'', 7'']
-        vst1q_s32(first.as_mut_ptr(), vreinterpretq_s32_s64(vzip1q_s64(p0, p1)));
-        vst1q_s32(second.as_mut_ptr(), vreinterpretq_s32_s64(vzip2q_s64(p0, p1)));
+        vst1q_s32(
+            first.as_mut_ptr(),
+            vreinterpretq_s32_s64(vzip1q_s64(p0, p1)),
+        );
+        vst1q_s32(
+            second.as_mut_ptr(),
+            vreinterpretq_s32_s64(vzip2q_s64(p0, p1)),
+        );
     }
 }
 

@@ -256,4 +256,56 @@ mod tests {
             assert_eq!(got, expected);
         }
     }
+
+    #[test]
+    fn count_batch_matches_portable_across_row_and_mask_edges() {
+        let mut state = 0x3c6e_f372_fe94_f82b_u64;
+        let mut next = || {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            state
+        };
+        let mut checked = 0;
+        for level in Level::ALL {
+            let Some(kernel) = level.kernel() else {
+                continue;
+            };
+            checked += 1;
+            for &row_words in &[1, 3, 4, 15, 16, 63, 64, 65] {
+                for &num_rows in &[0, 1, 3, 4, 5, 15, 16, 17] {
+                    let bits: Vec<u64> = (0..num_rows * row_words).map(|_| next()).collect();
+                    for &num_masks in &[0, 1, 3, 4, 5, 15, 16, 17, LIFT_TERMS] {
+                        if row_words > 16 && num_masks > 5 && num_masks < LIFT_TERMS {
+                            continue;
+                        }
+                        let masks: Vec<u64> = (0..num_masks * row_words).map(|_| next()).collect();
+                        let mut expected = vec![0_u32; num_rows * num_masks];
+                        for r in 0..num_rows {
+                            let row = &bits[r * row_words..(r + 1) * row_words];
+                            row_counts_portable(
+                                row,
+                                &masks,
+                                &mut expected[r * num_masks..(r + 1) * num_masks],
+                            );
+                        }
+                        let mut got = vec![u32::MAX; num_rows * num_masks];
+                        kernel.count_batch(&bits, row_words, &masks, &mut got, num_masks);
+                        assert_eq!(
+                            got,
+                            expected,
+                            "level={} row_words={row_words} num_rows={num_rows} num_masks={num_masks}",
+                            level.name()
+                        );
+                    }
+                }
+            }
+        }
+        if matches!(
+            std::env::var("DOVETAIL_REQUIRE_X86_LEVELS").as_deref(),
+            Ok("1")
+        ) {
+            assert_eq!(checked, 4, "all 4 x86 levels should run batch parity");
+        }
+    }
 }

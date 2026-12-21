@@ -70,8 +70,12 @@ fn table_fold_bytes_matches_embed_fold_group_and_reduce() {
     let block: Vec<u64> = (0..BITS * BLOCK_WORDS).map(|_| rng.next_u64()).collect();
     let mut out_lo = vec![[0_u64; KECCAK_ROW_BITS]; crate::kernels::GROUPS_PER_BLOCK];
     let mut out_hi = vec![[0_u64; KECCAK_ROW_BITS]; crate::kernels::GROUPS_PER_BLOCK];
-    let [l0, l1, l2, l3] = out_lo.as_mut_slice() else { unreachable!() };
-    let [h0, h1, h2, h3] = out_hi.as_mut_slice() else { unreachable!() };
+    let [l0, l1, l2, l3] = out_lo.as_mut_slice() else {
+        unreachable!()
+    };
+    let [h0, h1, h2, h3] = out_hi.as_mut_slice() else {
+        unreachable!()
+    };
     std_gf128::fold_keccak_row_groups(
         &block,
         0,

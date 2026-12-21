@@ -4,8 +4,8 @@
 //! For any bitstrings `a` and `b` of length `N = 64 * W`:
 //! `bmopa(a, b) = popcount(!(a ^ b)) = N - pop(a) - pop(b) + 2 * pop(a & b)`,
 //! so `pop(a & b) = (bmopa(a, b) + pop(a) + pop(b) - N) / 2`.
-//! A single `BMOPA` pass over 16 rows x 128 masks computes all 2,048 popcounts
-//! at 2,048 bit-ops/cycle/engine.
+//! Two 64-mask `BMOPA` passes over each 16-row x `CHUNK_WORDS` chunk compute all
+//! 2,048 intersection counts per strip while keeping each chunk bounded below `u32::MAX`.
 
 use core::arch::aarch64::{
     vaddlvq_u8, vaddq_u32, vaddq_u8, vcntq_u8, vdupq_n_u32, vdupq_n_u8, vld1q_u32,
@@ -20,9 +20,18 @@ use rayon::prelude::*;
 
 const LANES: usize = 16;
 const NUM_MASKS: usize = 128;
-// 1,024 vectors = 64 KiB strip: stays in L1D and keeps `xnor + row_pop + mask_pop <= 3 * 32,768`
-// well below `u32::MAX` with zero unsigned overflow.
+// 1,024 vectors = 64 KiB per 16-row strip (320 KiB with four 64-mask strips per pass);
+// keeps `xnor + row_pop + mask_pop <= 3 * 32,768` well below `u32::MAX`.
 const CHUNK_WORDS: usize = 512;
+/// Maximum row width in `u64` words (matches `x86_counts` and the bridge limit
+/// of `2^24` bits so total counts stay strictly below `u32::MAX`).
+pub const MAX_ROW_WORDS: usize = 1 << 18;
+
+/// Returns `true` when `row_words` is nonempty and bounded by [`MAX_ROW_WORDS`].
+#[must_use]
+pub const fn row_words_in_range(row_words: usize) -> bool {
+    row_words >= 1 && row_words <= MAX_ROW_WORDS
+}
 type Vector = [u32; LANES];
 type OutTile = [[u32; NUM_MASKS]; LANES];
 
@@ -52,15 +61,28 @@ fn sysctl_u32(name: &CStr) -> Option<u32> {
     (status == 0 && len == size_of::<u32>()).then_some(value)
 }
 
-fn sme2_bmopa_supported() -> bool {
-    static SUPPORTED: OnceLock<bool> = OnceLock::new();
-    *SUPPORTED.get_or_init(|| {
-        if std::env::var("DOVETAIL_SME_WORKERS").ok().as_deref() == Some("0") {
-            return false;
-        }
-        sysctl_u32(c"hw.optional.arm.FEAT_SME2") == Some(1)
+/// Returns `true` when the macOS host reports SME2 + BI32I32 + 64-byte SVL
+/// and `DOVETAIL_SME_WORKERS` is not set to `0`.
+#[must_use]
+pub fn available() -> bool {
+    sme2_worker_cap().is_some()
+}
+
+fn sme2_worker_cap() -> Option<usize> {
+    static CAP: OnceLock<Option<usize>> = OnceLock::new();
+    *CAP.get_or_init(|| {
+        let env_cap = match std::env::var("DOVETAIL_SME_WORKERS").ok().as_deref() {
+            Some("0") => return None,
+            Some(v) => v.parse::<usize>().ok().filter(|&n| n > 0),
+            None => None,
+        };
+        let hw = sysctl_u32(c"hw.optional.arm.FEAT_SME2") == Some(1)
             && sysctl_u32(c"hw.optional.arm.SME_BI32I32") == Some(1)
-            && sysctl_u32(c"hw.optional.arm.sme_max_svl_b") == Some(64)
+            && sysctl_u32(c"hw.optional.arm.sme_max_svl_b") == Some(64);
+        if !hw {
+            return None;
+        }
+        Some(env_cap.unwrap_or(usize::MAX))
     })
 }
 
@@ -297,6 +319,7 @@ fn pack_strip_and_pops(
 
 /// Try to fill `counts` (`num_rows * 128`) using macOS SME2 `BMOPA`.
 /// Returns `true` if SME2 handled the call, `false` to fall back to NEON.
+/// Requires `row_words` in `1..=MAX_ROW_WORDS` (matching `x86_counts` and the bridge limit).
 #[must_use]
 #[allow(clippy::too_many_lines)]
 pub fn try_fill_rows_128(
@@ -305,11 +328,10 @@ pub fn try_fill_rows_128(
     masks: &[u64],
     counts: &mut [u32],
 ) -> bool {
-    if !sme2_bmopa_supported()
-        || bits.is_empty()
-        || row_words == 0
-        || !bits.len().is_multiple_of(row_words)
-    {
+    let Some(worker_cap) = sme2_worker_cap() else {
+        return false;
+    };
+    if bits.is_empty() || !row_words_in_range(row_words) || !bits.len().is_multiple_of(row_words) {
         return false;
     }
     let num_rows = bits.len() / row_words;
@@ -391,10 +413,8 @@ pub fn try_fill_rows_128(
                         let xnor = vld1q_u32(src_ptr.add(m));
                         let mp = vld1q_u32(mp_ptr.add(m));
                         let prev = vld1q_u32(dst_ptr.add(m));
-                        let and_cnt = vshrq_n_u32::<1>(vsubq_u32(
-                            vaddq_u32(vaddq_u32(xnor, v_rp), mp),
-                            v_n,
-                        ));
+                        let and_cnt =
+                            vshrq_n_u32::<1>(vsubq_u32(vaddq_u32(vaddq_u32(xnor, v_rp), mp), v_n));
                         vst1q_u32(dst_ptr.add(m), vaddq_u32(prev, and_cnt));
                     }
                 }
@@ -404,16 +424,89 @@ pub fn try_fill_rows_128(
     };
 
     #[cfg(feature = "prover")]
-    let all_ok = counts
-        .par_chunks_mut(LANES * NUM_MASKS)
-        .enumerate()
-        .map(process_batch)
-        .reduce(|| true, |a, b| a && b);
+    let all_ok = if worker_cap == 1 {
+        counts
+            .chunks_mut(LANES * NUM_MASKS)
+            .enumerate()
+            .all(process_batch)
+    } else {
+        let num_batches = counts.len().div_ceil(LANES * NUM_MASKS);
+        let group_batches = if worker_cap < num_batches {
+            num_batches.div_ceil(worker_cap)
+        } else {
+            1
+        };
+        counts
+            .par_chunks_mut(group_batches * LANES * NUM_MASKS)
+            .enumerate()
+            .map(|(g, group_out)| {
+                let base = g * group_batches;
+                group_out
+                    .chunks_mut(LANES * NUM_MASKS)
+                    .enumerate()
+                    .all(|(i, out_batch)| process_batch((base + i, out_batch)))
+            })
+            .reduce(|| true, |a, b| a && b)
+    };
     #[cfg(not(feature = "prover"))]
-    let all_ok = counts
-        .chunks_mut(LANES * NUM_MASKS)
-        .enumerate()
-        .all(process_batch);
+    let all_ok = {
+        let _ = worker_cap;
+        counts
+            .chunks_mut(LANES * NUM_MASKS)
+            .enumerate()
+            .all(process_batch)
+    };
 
     all_ok
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn row_words_width_predicate_enforces_bridge_limit() {
+        assert!(!row_words_in_range(0));
+        assert!(row_words_in_range(1));
+        assert!(row_words_in_range(MAX_ROW_WORDS));
+        assert!(!row_words_in_range(MAX_ROW_WORDS + 1));
+        assert!(!try_fill_rows_128(&[], 1, &[], &mut []));
+        let mut out = [0_u32; NUM_MASKS];
+        assert!(!try_fill_rows_128(&[1], 0, &[1; NUM_MASKS], &mut out));
+    }
+
+    #[test]
+    fn sme2_matches_scalar_across_rows_and_chunk_boundaries() {
+        let mut state = 0x51a7_3c91_20f4_88ab_u64;
+        let mut next = || {
+            state = state
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1);
+            state
+        };
+        let available = sme2_worker_cap().is_some();
+        for num_rows in [1_usize, 3, 4, 5, 15, 16, 17] {
+            for row_words in [1_usize, 64, 511, 512, 513] {
+                let bits: Vec<u64> = (0..num_rows * row_words).map(|_| next()).collect();
+                let masks: Vec<u64> = (0..NUM_MASKS * row_words).map(|_| next()).collect();
+                let mut got = vec![0_u32; num_rows * NUM_MASKS];
+                let ran = try_fill_rows_128(&bits, row_words, &masks, &mut got);
+                assert_eq!(ran, available, "rows={num_rows} row_words={row_words}");
+                if ran {
+                    let mut want = vec![0_u32; num_rows * NUM_MASKS];
+                    for r in 0..num_rows {
+                        for m in 0..NUM_MASKS {
+                            let mut sum = 0_u32;
+                            for w in 0..row_words {
+                                sum += (bits[r * row_words + w] & masks[m * row_words + w])
+                                    .count_ones();
+                            }
+                            want[r * NUM_MASKS + m] = sum;
+                        }
+                    }
+                    assert_eq!(got, want, "rows={num_rows} row_words={row_words}");
+                }
+            }
+        }
+    }
 }

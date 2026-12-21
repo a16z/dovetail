@@ -149,9 +149,11 @@ pub const TILE_RECS: usize = 256;
 /// Overflow bound per accumulator lane:
 /// - `z_biased <= 4 * gamma1 <= 2^21` (ML-DSA-65/87), so over `TILE_RECS = 256` records:
 ///   `256 * 2^21 * (2^32 - 1) < 2^61 < 2^64`.
-/// - `y_lin <= 2 * gamma2 * HIGH_MASK_U8 + gamma2 + (2^22 - 1) <= 13_412_350 < 2^24`,
-///   so over `TILE_RECS = 256` records:
-///   `256 * 13_412_350 * (2^32 - 1) < 2^64` (verified by compile-time assertion).
+/// - For ML-DSA-44 (`HIGH_MASK_U8 = 63`, `GAMMA2 = 95_232`),
+///   `y_lin <= 2 * 95_232 * 63 + 95_232 + (2^22 - 1) = 16_288_767 < 2^24`,
+///   so `256 * 16_288_767 * (2^32 - 1) = 17_909_688_714_464_067_840 < u64::MAX`
+///   (padded ML-DSA-65/87 use `projected_tile` instead, and the compile-time
+///   assertion checks the exact `P::HIGH_MASK_U8`/`P::GAMMA2` expression).
 fn dense_tile<P: ParamSet, const C: usize>(
     start: usize,
     weights: &[Ext2],

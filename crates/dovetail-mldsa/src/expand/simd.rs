@@ -60,10 +60,7 @@ pub(super) fn write_ntt_block_scalar(
         .map(|candidate| (candidate & MASK) as u32);
         // `count` is at most the number of candidates read before these
         // eight, so every write below stays inside the buffer.
-        let passing: usize = candidates
-            .iter()
-            .map(|&value| usize::from(value < Q))
-            .sum();
+        let passing: usize = candidates.iter().map(|&value| usize::from(value < Q)).sum();
         if passing == candidates.len() {
             accepted[count..count + passing].copy_from_slice(&candidates.map(|value| value as i32));
             count += passing;
@@ -337,8 +334,9 @@ mod x86 {
                     bytes[3 * i + 1] = (v >> 8) as u8;
                     bytes[3 * i + 2] = (v >> 16) as u8;
                 }
-                let words: [u64; RATE_WORDS] =
-                    core::array::from_fn(|i| u64::from_le_bytes(bytes[8 * i..8 * i + 8].try_into().unwrap()));
+                let words: [u64; RATE_WORDS] = core::array::from_fn(|i| {
+                    u64::from_le_bytes(bytes[8 * i..8 * i + 8].try_into().unwrap())
+                });
                 check_block(&words);
             }
 
@@ -452,8 +450,9 @@ mod neon {
                     bytes[3 * i + 1] = (v >> 8) as u8;
                     bytes[3 * i + 2] = (v >> 16) as u8;
                 }
-                let words: [u64; RATE_WORDS] =
-                    core::array::from_fn(|i| u64::from_le_bytes(bytes[8 * i..8 * i + 8].try_into().unwrap()));
+                let words: [u64; RATE_WORDS] = core::array::from_fn(|i| {
+                    u64::from_le_bytes(bytes[8 * i..8 * i + 8].try_into().unwrap())
+                });
                 check(&words);
             }
             let mut s = 0x1234_5678_9abc_def0_u64;

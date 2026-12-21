@@ -32,7 +32,9 @@ unsafe fn avx2(
     rows: &mut [ProductChunk; FIELD_BITS],
     sums: &mut [ProductChunk; 1 << DIGIT_BITS],
 ) {
-    use core::arch::x86_64::{__m256i, _mm256_loadu_si256, _mm256_setzero_si256, _mm256_storeu_si256, _mm256_xor_si256};
+    use core::arch::x86_64::{
+        __m256i, _mm256_loadu_si256, _mm256_setzero_si256, _mm256_storeu_si256, _mm256_xor_si256,
+    };
 
     #[inline]
     #[target_feature(enable = "avx2")]
@@ -202,7 +204,10 @@ unsafe fn avx2(
             for &(v, p) in &buckets.extra {
                 let slot = sums.get_unchecked_mut(usize::from(v));
                 let cur = load(slot);
-                store(slot, xor2(cur, load(payloads.get_unchecked(usize::from(p)))));
+                store(
+                    slot,
+                    xor2(cur, load(payloads.get_unchecked(usize::from(p)))),
+                );
             }
             for bit in (2..DIGIT_BITS).rev() {
                 let half = 1usize << bit;
@@ -343,7 +348,10 @@ unsafe fn avx512(
                     load(payloads.get_unchecked(usize::from(p4))),
                     load(payloads.get_unchecked(usize::from(p5))),
                 );
-                store(sums.get_unchecked_mut(usize::from(v)), _mm512_xor_si512(t0, t1));
+                store(
+                    sums.get_unchecked_mut(usize::from(v)),
+                    _mm512_xor_si512(t0, t1),
+                );
             }
             for &(v, [p0, p1, p2, p3, p4, p5, p6]) in &buckets.len7 {
                 let t0 = xor3(

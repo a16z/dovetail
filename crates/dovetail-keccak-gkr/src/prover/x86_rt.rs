@@ -95,9 +95,8 @@ unsafe fn product_payloads_avx2_vpclmul(block: &[u64], payloads: &mut [[ProductC
             }
             for x in 0..5 {
                 // SAFETY: AVX2 + VPCLMULQDQ enabled on this function.
-                let p = unsafe {
-                    rt::avx2::products_vpclmul(&e[x], &e[(x + 1) % 5], &e[(x + 2) % 5])
-                };
+                let p =
+                    unsafe { rt::avx2::products_vpclmul(&e[x], &e[(x + 1) % 5], &e[(x + 2) % 5]) };
                 let chunks = ProductChunk::pack_all(&p);
                 for (dst, chunk) in payloads.iter_mut().zip(chunks) {
                     dst[js[x]] = chunk;
@@ -182,8 +181,7 @@ fn pack_products_at(layer: &Layer<'_>, claim: &Claim, level: Level) -> Vec<[F; P
         return layer.pack_products(claim);
     }
     let add_rows = rows::kernel(level);
-    let avx2_vpclmul =
-        level == Level::Avx2 && std::arch::is_x86_feature_detected!("vpclmulqdq");
+    let avx2_vpclmul = level == Level::Avx2 && std::arch::is_x86_feature_detected!("vpclmulqdq");
     let groups_eq = eq_table(&claim.point[SKIP..]);
     let groups = Groups::new(&claim.weights);
     let sums = crate::parallel::map_reduce_with_state(
@@ -261,8 +259,7 @@ fn skip_sums_at(
         .iter()
         .map(|&e| field.encode(e))
         .collect();
-    let avx2_vpclmul =
-        level == Level::Avx2 && std::arch::is_x86_feature_detected!("vpclmulqdq");
+    let avx2_vpclmul = level == Level::Avx2 && std::arch::is_x86_feature_detected!("vpclmulqdq");
     let mixed = crate::parallel::map_reduce_with_state(
         layer.n_tasks(),
         SkipAcc::new,

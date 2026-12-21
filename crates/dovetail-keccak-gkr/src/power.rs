@@ -146,6 +146,7 @@ impl PowerField {
 
     /// Product of an element and a polynomial of degree at most 31, reduced modulo the minimal
     /// polynomial.
+    #[allow(dead_code)]
     #[inline(always)]
     pub fn mul_poly_u32(&self, a: &Element, b: u32) -> Element {
         let b = u64::from(b);

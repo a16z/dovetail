@@ -682,4 +682,40 @@ mod aarch64_kernel_tests {
             }
         }
     }
+
+    #[test]
+    fn aarch64_fill_rows_matches_portable_and_exercises_sme2() {
+        let mut state = 0x7f4a_7c15_9e37_79b9_u64;
+        for &row_words in &[1, 63, 64, 511, 512, 513] {
+            let masks: Vec<u64> = (0..LIFT_TERMS * row_words)
+                .map(|_| next_u64(&mut state))
+                .collect();
+            for &num_rows in &[0, 1, 3, 4, 5, 15, 16, 17] {
+                let bits: Vec<u64> = (0..num_rows * row_words)
+                    .map(|_| next_u64(&mut state))
+                    .collect();
+                let expected = portable_fill(&bits, row_words, &masks, LIFT_TERMS);
+                let mut got = vec![u32::MAX; num_rows * LIFT_TERMS];
+                aarch64_counts::fill_rows(&bits, row_words, &masks, &mut got);
+                assert_eq!(
+                    got, expected,
+                    "fill_rows mismatch row_words={row_words} num_rows={num_rows}"
+                );
+                #[cfg(all(target_os = "macos", target_endian = "little"))]
+                if num_rows >= 4 && dovetail_keccak_gkr::sme2_counts::available() {
+                    let mut sme_got = vec![u32::MAX; num_rows * LIFT_TERMS];
+                    assert!(
+                        dovetail_keccak_gkr::sme2_counts::try_fill_rows_128(
+                            &bits,
+                            row_words,
+                            &masks,
+                            &mut sme_got
+                        ),
+                        "SME2 should handle row_words={row_words} num_rows={num_rows}"
+                    );
+                    assert_eq!(sme_got, expected);
+                }
+            }
+        }
+    }
 }

@@ -11,8 +11,8 @@ use core::arch::x86_64::{
     __m256i, _mm256_add_epi64, _mm256_add_epi8, _mm256_and_si256, _mm256_loadu_si256,
     _mm256_or_si256, _mm256_sad_epu8, _mm256_set1_epi8, _mm256_setr_epi8, _mm256_setzero_si256,
     _mm256_shuffle_epi8, _mm256_slli_epi64, _mm256_srli_epi16, _mm256_storeu_si256,
-    _mm256_xor_si256, _mm512_add_epi64, _mm512_and_si512, _mm512_loadu_si512,
-    _mm512_popcnt_epi64, _mm512_reduce_add_epi64, _mm512_setzero_si512,
+    _mm256_xor_si256, _mm512_add_epi64, _mm512_and_si512, _mm512_loadu_si512, _mm512_popcnt_epi64,
+    _mm512_reduce_add_epi64, _mm512_setzero_si512,
 };
 
 type SingleFn = unsafe fn(&[u64], &[u64], &mut [u32]);
@@ -86,7 +86,7 @@ impl RowCounter {
     /// `num_masks` row-sized masks into `out` (`num_rows * num_masks`).
     ///
     /// # Panics
-    /// `row_words` must be in `1..=(1 << 18)` and slice lengths must match `num_rows`.
+    /// `row_words` must be in `1..=(1 << 18)` and slice lengths must match `num_rows` and `num_masks`.
     #[inline]
     pub fn count_batch(
         self,
@@ -100,12 +100,14 @@ impl RowCounter {
         assert!(rows.len().is_multiple_of(row_words));
         let num_rows = rows.len() / row_words;
         assert_eq!(out.len(), num_rows * num_masks);
+        assert!(masks.len() >= num_masks * row_words);
+        if num_rows == 0 || num_masks == 0 {
+            return;
+        }
         if let Some(batch) = self.batch {
-            if num_rows > 0 && num_masks > 0 && masks.len() >= num_masks * row_words {
-                // SAFETY: constructors verified CPU features; lengths verified above.
-                unsafe { batch(rows, row_words, masks, out, num_masks) };
-                return;
-            }
+            // SAFETY: constructors verified CPU features; lengths verified above.
+            unsafe { batch(rows, row_words, masks, out, num_masks) };
+            return;
         }
         for (row, dst) in rows
             .chunks_exact(row_words)
@@ -188,8 +190,14 @@ unsafe fn avx2_pair(row: &[u64], m0: &[u64], m1: &[u64]) -> (u32, u32) {
         unsafe {
             let load_and = |k: usize| {
                 let r = _mm256_loadu_si256(blocks.get_unchecked(i + k).as_ptr().cast());
-                let v0 = _mm256_and_si256(r, _mm256_loadu_si256(s0.get_unchecked(i + k).as_ptr().cast()));
-                let v1 = _mm256_and_si256(r, _mm256_loadu_si256(s1.get_unchecked(i + k).as_ptr().cast()));
+                let v0 = _mm256_and_si256(
+                    r,
+                    _mm256_loadu_si256(s0.get_unchecked(i + k).as_ptr().cast()),
+                );
+                let v1 = _mm256_and_si256(
+                    r,
+                    _mm256_loadu_si256(s1.get_unchecked(i + k).as_ptr().cast()),
+                );
                 (v0, v1)
             };
             let (a0, b0) = load_and(0);
@@ -568,5 +576,90 @@ unsafe fn avx512_batch(
             &mut out[r * num_masks..(r + 1) * num_masks],
         );
         r += 1;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn scalar_count(row: &[u64], masks: &[u64], out: &mut [u32]) {
+        let row_words = row.len();
+        for (dst, mask) in out.iter_mut().zip(masks.chunks_exact(row_words)) {
+            let mut sum = 0_u32;
+            for (&r, &m) in row.iter().zip(mask) {
+                sum += (r & m).count_ones();
+            }
+            *dst = sum;
+        }
+    }
+
+    #[test]
+    fn count_batch_handles_empty_rows_and_zero_masks() {
+        let counters: Vec<RowCounter> = [
+            Some(RowCounter::portable(scalar_count)),
+            RowCounter::popcnt(),
+            RowCounter::avx2(),
+            RowCounter::avx512(),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
+        for counter in counters {
+            // Zero rows, positive masks.
+            let mut empty_out = Vec::new();
+            counter.count_batch(&[], 4, &[1_u64; 12], &mut empty_out, 3);
+            // Positive rows, zero masks.
+            counter.count_batch(&[0xdead_beef_u64], 1, &[], &mut empty_out, 0);
+            // Zero rows, zero masks.
+            counter.count_batch(&[], 1, &[], &mut empty_out, 0);
+        }
+    }
+
+    #[test]
+    fn count_batch_matches_scalar_across_rows_and_partial_masks() {
+        let counters: Vec<RowCounter> = [
+            Some(RowCounter::portable(scalar_count)),
+            RowCounter::popcnt(),
+            RowCounter::avx2(),
+            RowCounter::avx512(),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
+        let mut state = 0x71e3_9b4d_10a5_c3f1_u64;
+        let mut next = || {
+            state = state
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1);
+            state
+        };
+        for num_rows in [1_usize, 3, 4, 5, 15, 16, 17] {
+            for num_masks in [1_usize, 2, 3, 4, 5, 7, 9] {
+                for row_words in [1_usize, 7, 8, 9, 32, 35] {
+                    let rows: Vec<u64> = (0..num_rows * row_words).map(|_| next()).collect();
+                    let masks: Vec<u64> = (0..num_masks * row_words).map(|_| next()).collect();
+                    let mut want = vec![0_u32; num_rows * num_masks];
+                    for r in 0..num_rows {
+                        for m in 0..num_masks {
+                            let mut sum = 0_u32;
+                            for w in 0..row_words {
+                                sum += (rows[r * row_words + w] & masks[m * row_words + w])
+                                    .count_ones();
+                            }
+                            want[r * num_masks + m] = sum;
+                        }
+                    }
+                    for &counter in &counters {
+                        let mut got = vec![0_u32; num_rows * num_masks];
+                        counter.count_batch(&rows, row_words, &masks, &mut got, num_masks);
+                        assert_eq!(
+                            got, want,
+                            "rows={num_rows} masks={num_masks} words={row_words}"
+                        );
+                    }
+                }
+            }
+        }
     }
 }

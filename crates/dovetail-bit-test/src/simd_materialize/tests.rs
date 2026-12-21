@@ -8,7 +8,7 @@ use jolt_field::Zero;
 #[test]
 fn gfni_materialize_matches_independent_source_sum() {
     #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
-    if available() {
+    if materialize_selected() {
         for startup in 0..=8 {
             for tail in [64, 128, 192, 512, 576, 1024, 1088] {
                 for mode in 0..4 {
@@ -115,7 +115,7 @@ fn gfni_transpose_preserves_every_source_bit() {
 #[test]
 fn gfni_parallel_materialize_skips_zero_blocks_and_matches_serial() {
     #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
-    if available() {
+    if materialize_selected() {
         for startup in [0, 1, 2, 3, 7, 8, 9] {
             let blocks = 1_usize << startup;
             let tail = 576;
@@ -167,7 +167,7 @@ fn gfni_parallel_materialize_skips_zero_blocks_and_matches_serial() {
 #[test]
 fn materialize_parallel_matches_portable_on_macro_tile_edges() {
     #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
-    if available() {
+    if materialize_selected() {
         let portable_ref = |bits: &PackedBits, weights: &[E], zero: &[bool], tail: usize| {
             let words = bits.words();
             let live = bits.live_words();

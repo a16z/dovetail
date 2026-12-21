@@ -409,8 +409,8 @@ fn check_grid_shape<const R: usize, const S: usize>(
     }
 }
 
-/// AVX2 centered counts using two 4-bit table shuffles per byte, with SAD
-/// widening every 31 vectors. The byte accumulator is at most 31*8=248.
+/// AVX2 centered counts using a Harley-Seal carry-save adder (CSA) network over
+/// 8-word blocks, with nibble-LUT popcount and SAD widening for residual words.
 /// # Safety
 /// The caller must establish AVX2 support. Shape and accumulator bounds are checked.
 #[allow(clippy::cast_possible_wrap)] // check_grid_shape bounds each negative count by i64::MAX.
@@ -443,9 +443,9 @@ unsafe fn centered_grid_avx2<const R: usize, const S: usize>(
 ) -> [[i64; S]; R] {
     use std::arch::x86_64::{
         __m256i, _mm256_add_epi64, _mm256_add_epi8, _mm256_and_si256, _mm256_loadu_si256,
-        _mm256_or_si256, _mm256_sad_epu8, _mm256_set1_epi8, _mm256_setr_epi8,
-        _mm256_setzero_si256, _mm256_shuffle_epi8, _mm256_slli_epi64, _mm256_srli_epi16,
-        _mm256_storeu_si256, _mm256_xor_si256,
+        _mm256_or_si256, _mm256_sad_epu8, _mm256_set1_epi8, _mm256_setr_epi8, _mm256_setzero_si256,
+        _mm256_shuffle_epi8, _mm256_slli_epi64, _mm256_srli_epi16, _mm256_storeu_si256,
+        _mm256_xor_si256,
     };
 
     #[inline]
@@ -505,7 +505,9 @@ unsafe fn centered_grid_avx2<const R: usize, const S: usize>(
                     n_blk[k] = _mm256_loadu_si256(negative[r].as_ptr().add(off).cast());
                 }
                 for s in 0..S {
-                    let b = |k: usize| _mm256_xor_si256(_mm256_and_si256(x_blk[k][s], a_blk[k]), n_blk[k]);
+                    let b = |k: usize| {
+                        _mm256_xor_si256(_mm256_and_si256(x_blk[k][s], a_blk[k]), n_blk[k])
+                    };
                     let (t0, l) = csa(ones[r][s], b(0), b(1));
                     ones[r][s] = l;
                     let (t1, l) = csa(ones[r][s], b(2), b(3));

@@ -623,3 +623,103 @@ fn expand_mask_range_and_kappa_separation() {
         assert_ne!(y0.v[p.l - 1], y1.v[0]);
     }
 }
+
+#[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+#[test]
+fn sha3_inreg_expand_matches_scalar_including_independent_refill() {
+    struct PermuteOne<'a>(&'a mut [u64; 25]);
+    impl dovetail_keccak::BackendClosure for PermuteOne<'_> {
+        fn call_once<B: dovetail_keccak::Backend>(self) {
+            let mut par = dovetail_keccak::ParState1600::<B>::default();
+            par[0] = *self.0;
+            B::get_par_f1600()(&mut par);
+            *self.0 = par[0];
+        }
+    }
+    let Some(token) = dovetail_keccak::Sha3Token::detect() else {
+        return;
+    };
+    for set in ParameterSet::ALL {
+        let params = set.params();
+        let cells = params.k * params.l;
+        let seeds: Vec<[u8; 32]> = (0..4_u8)
+            .map(|s| core::array::from_fn(|i| s.wrapping_mul(37).wrapping_add(i as u8)))
+            .collect();
+        let mut polys = vec![[0_i32; RING_DEGREE]; seeds.len() * cells];
+        let verdicts = {
+            let mut refs: Vec<&mut Coefficients> = polys.iter_mut().collect();
+            expand_matrices_with_usage_sha3_inreg(token, params, &seeds, &mut refs)
+        };
+        assert_eq!(verdicts.len(), seeds.len());
+        for (seed_idx, (seed, verdict)) in seeds.iter().zip(verdicts).enumerate() {
+            let (expected_mat, expected_blocks) = scalar_expansion(params, seed);
+            let expected_usage = MatrixUsage::new(expected_blocks.iter().copied());
+            assert_eq!(verdict, expected_usage, "usage mismatch seed={seed_idx}");
+            for cell in 0..cells {
+                let row = cell / params.l;
+                let col = cell % params.l;
+                assert_eq!(
+                    polys[seed_idx * cells + cell],
+                    expected_mat.rows[row].v[col].c,
+                    "poly mismatch set={set:?} seed={seed_idx} cell={cell}"
+                );
+            }
+        }
+    }
+
+    // Exercise the >5-block refill loop directly for lane 0 only, lane 1 only,
+    // and both lanes simultaneously (including a multi-block refill on lane 0).
+    for (filled_init, expect_blocks) in [
+        ([250, RING_DEGREE], [6, 5]),
+        ([RING_DEGREE, 251], [5, 6]),
+        ([190, 252], [7, 6]),
+    ] {
+        let mut s0 = [0_u64; 25];
+        let mut s1 = [0_u64; 25];
+        for i in 0..25 {
+            s0[i] = 0x1111_2222_3333_4444_u64.wrapping_mul((i + 1) as u64);
+            s1[i] = 0x5555_6666_7777_8888_u64.wrapping_mul((i + 3) as u64);
+        }
+        let mut ov = dovetail_keccak::InterleavedStatePair([0_u64; 50]);
+        for i in 0..25 {
+            ov.0[2 * i] = s0[i];
+            ov.0[2 * i + 1] = s1[i];
+        }
+        let mut p0 = [7_i32; RING_DEGREE];
+        let mut p1 = [9_i32; RING_DEGREE];
+        let mut want0 = p0;
+        let mut want1 = p1;
+
+        let got_blocks =
+            finish_sha3_inreg_pair_refill(token, &mut ov, filled_init, &mut p0, &mut p1);
+        assert_eq!(got_blocks, expect_blocks);
+
+        // Reference per-lane Keccak-f[1600] via generic backend.
+        let mut f = filled_init;
+        let mut ref_states = [s0, s1];
+        while f[0] < RING_DEGREE || f[1] < RING_DEGREE {
+            for (lane, dst) in [(0, &mut want0), (1, &mut want1)] {
+                if f[lane] < RING_DEGREE {
+                    dovetail_keccak::with_backend(PermuteOne(&mut ref_states[lane]));
+                    let mut buf = [0_u8; 168];
+                    for w in 0..21 {
+                        buf[8 * w..8 * w + 8].copy_from_slice(&ref_states[lane][w].to_le_bytes());
+                    }
+                    let mut off = 0;
+                    while off < 168 && f[lane] < RING_DEGREE {
+                        let cand = u32::from(buf[off])
+                            | (u32::from(buf[off + 1]) << 8)
+                            | ((u32::from(buf[off + 2]) & 0x7f) << 16);
+                        if cand < crate::params::Q {
+                            dst[f[lane]] = cand as i32;
+                            f[lane] += 1;
+                        }
+                        off += 3;
+                    }
+                }
+            }
+        }
+        assert_eq!(p0, want0);
+        assert_eq!(p1, want1);
+    }
+}

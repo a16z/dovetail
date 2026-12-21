@@ -11,10 +11,11 @@
 //! memorized tables. Ring semantics are validated in tests against a
 //! schoolbook negacyclic multiplier.
 //!
-//! On aarch64 builds with NEON the two transforms and the sums of pointwise
-//! products run in the `neon` module; every other build runs the scalar
-//! functions of this file, which are the reference. The two return the same
-//! coefficients bit for bit, so which one runs changes no output of the
+//! On `aarch64` builds with NEON the two transforms and the sums of pointwise
+//! products run in the `neon` module; on `x86_64` builds they dispatch at
+//! runtime to AVX-512F or AVX2 in `ntt::x86`; other targets run the scalar
+//! functions of this file, which are the reference. Every backend returns the
+//! same coefficients bit for bit, so which one runs changes no output of the
 //! crate.
 
 use crate::params::{Q, RING_DEGREE};

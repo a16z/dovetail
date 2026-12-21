@@ -51,7 +51,8 @@ mod open;
 #[allow(unsafe_code)] // Pointer wrapper requires bounded, disjoint writes.
 mod parallel;
 #[cfg(feature = "prover")]
-#[allow(clippy::inline_always, dead_code)]
+#[allow(clippy::inline_always)]
+#[cfg_attr(not(test), allow(dead_code))] // Retained power-basis reference routines used in tests.
 mod power;
 mod primitives;
 #[cfg(feature = "prover")]

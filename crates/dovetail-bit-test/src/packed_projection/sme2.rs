@@ -232,7 +232,7 @@ pub(super) fn try_first_layer_sme2(
         return None;
     }
     let total_strips = live_blocks.div_ceil(LANES);
-    let _workers = crate::sme2::bmopa_workers(total_strips)?;
+    let workers = crate::sme2::bmopa_workers(total_strips)?;
 
     let row_groups = rows.div_ceil(COLS);
     let padded_rows = row_groups * COLS;
@@ -337,12 +337,22 @@ pub(super) fn try_first_layer_sme2(
     };
 
     #[cfg(feature = "parallel")]
-    let parts: Option<Vec<_>> = {
+    let parts: Option<Vec<_>> = if workers <= 1 {
+        batches.iter().map(compute_batch).collect()
+    } else {
         use rayon::prelude::*;
-        batches.par_iter().map(compute_batch).collect()
+        let group_size = batches.len().div_ceil(workers).max(1);
+        let grouped: Option<Vec<Vec<_>>> = batches
+            .par_chunks(group_size)
+            .map(|group| group.iter().map(compute_batch).collect::<Option<Vec<_>>>())
+            .collect();
+        grouped.map(|g| g.into_iter().flatten().collect())
     };
     #[cfg(not(feature = "parallel"))]
-    let parts: Option<Vec<_>> = batches.iter().map(compute_batch).collect();
+    let parts: Option<Vec<_>> = {
+        let _ = workers;
+        batches.iter().map(compute_batch).collect()
+    };
 
     let parts = parts?;
     let mut covered = 0_usize;

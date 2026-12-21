@@ -237,8 +237,9 @@ unsafe fn build_e2_luts_avx2(e2: &[E]) -> Vec<(usize, Lut256)> {
         .collect()
 }
 
-/// L1/L2-tiled AVX2 group contraction: keeps `OCT_BLOCK * groups` LUTs tiny (48 KiB
-/// for 3 groups) and reuses them across a chunk of slices, avoiding DRAM LUT thrashing.
+/// Tiled AVX2 group contraction: allocates `OCT_BLOCK * groups` 4 KiB LUTs (48 KiB
+/// for 3 groups; 3 tables per octet) plus `count * groups * 4 KiB` accumulators and
+/// reuses each LUT block across `count` slices.
 #[target_feature(enable = "avx2")]
 #[allow(clippy::cast_possible_wrap, clippy::similar_names)]
 unsafe fn contract_groups_chunk(
@@ -285,8 +286,9 @@ unsafe fn contract_groups_chunk(
                     let lut1 = &luts[d_oct * 3 + 1];
                     let lut2 = &luts[d_oct * 3 + 2];
                     for word_idx in 0..SLICE_RECORD_WORDS {
-                        let r: [u64; 8] =
-                            core::array::from_fn(|k| rows[(t0 + k) * SLICE_RECORD_WORDS + word_idx]);
+                        let r: [u64; 8] = core::array::from_fn(|k| {
+                            rows[(t0 + k) * SLICE_RECORD_WORDS + word_idx]
+                        });
                         if (r[0] | r[1] | r[2] | r[3] | r[4] | r[5] | r[6] | r[7]) == 0 {
                             continue;
                         }
@@ -309,8 +311,9 @@ unsafe fn contract_groups_chunk(
                 for d_oct in 0..block_len {
                     let t0 = (oct_base + d_oct) * 8;
                     for word_idx in 0..SLICE_RECORD_WORDS {
-                        let r: [u64; 8] =
-                            core::array::from_fn(|k| rows[(t0 + k) * SLICE_RECORD_WORDS + word_idx]);
+                        let r: [u64; 8] = core::array::from_fn(|k| {
+                            rows[(t0 + k) * SLICE_RECORD_WORDS + word_idx]
+                        });
                         if (r[0] | r[1] | r[2] | r[3] | r[4] | r[5] | r[6] | r[7]) == 0 {
                             continue;
                         }
@@ -349,11 +352,7 @@ unsafe fn contract_groups_chunk(
 
 #[target_feature(enable = "avx2")]
 #[allow(clippy::cast_possible_wrap)]
-unsafe fn contract_bridge_one_slice(
-    rows: &[u64],
-    e1: &[E],
-    e2_luts: &[(usize, Lut256)],
-) -> E {
+unsafe fn contract_bridge_one_slice(rows: &[u64], e1: &[E], e2_luts: &[(usize, Lut256)]) -> E {
     const T_LO_TILE: usize = 4;
     let eps = _mm256_set1_epi64x(EPSILON as i64);
     let sign = _mm256_set1_epi64x(SIGN_BIT);
@@ -424,8 +423,7 @@ pub(super) unsafe fn contract_slices_groups(
         slice_indices.par_chunks(slice_chunk).map(run).collect()
     };
     #[cfg(not(feature = "parallel"))]
-    let chunks: Vec<Vec<Vec<[E; SLICE_RECORD_BITS]>>> =
-        slice_indices.chunks(16).map(run).collect();
+    let chunks: Vec<Vec<Vec<[E; SLICE_RECORD_BITS]>>> = slice_indices.chunks(16).map(run).collect();
     chunks.into_iter().flatten().collect()
 }
 

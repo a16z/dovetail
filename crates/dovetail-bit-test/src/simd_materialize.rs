@@ -107,7 +107,10 @@ fn x86_materialize_level() -> X86MaterializeLevel {
             && std::arch::is_x86_feature_detected!("avx512vbmi")
             && std::arch::is_x86_feature_detected!("gfni");
         let has_avx2 = std::arch::is_x86_feature_detected!("avx2");
-        match std::env::var("DOVETAIL_BIT_TEST_MATERIALIZE").ok().as_deref() {
+        match std::env::var("DOVETAIL_BIT_TEST_MATERIALIZE")
+            .ok()
+            .as_deref()
+        {
             Some("portable") => X86MaterializeLevel::Portable,
             Some("avx2") if has_avx2 => X86MaterializeLevel::Avx2,
             Some("avx512") if has_avx512 => X86MaterializeLevel::Avx512,
@@ -963,6 +966,25 @@ pub(crate) mod arm {
     pub(super) unsafe fn transpose_for_test(rows: &[u64; 8]) -> [u8; 64] {
         // SAFETY: forwarded from test's NEON guard.
         unsafe { transpose_8x64(rows) }
+    }
+}
+
+#[cfg(test)]
+fn materialize_selected() -> bool {
+    #[cfg(target_arch = "x86_64")]
+    {
+        x86_materialize_level() != X86MaterializeLevel::Portable
+    }
+    #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+    {
+        available()
+    }
+    #[cfg(not(any(
+        target_arch = "x86_64",
+        all(target_arch = "aarch64", target_endian = "little")
+    )))]
+    {
+        false
     }
 }
 

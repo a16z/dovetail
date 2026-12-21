@@ -334,7 +334,9 @@ pub fn contract_slices_bridge(
     match x86_contract_level() {
         X86ContractLevel::Avx512 => {
             // SAFETY: target features checked by `x86_contract_level()`, slice/factor lengths validated.
-            return Ok(unsafe { x86::contract_slices_bridge(words, records, slice_indices, e1, e2) });
+            return Ok(unsafe {
+                x86::contract_slices_bridge(words, records, slice_indices, e1, e2)
+            });
         }
         X86ContractLevel::Avx2 => {
             // SAFETY: AVX2 checked by `x86_contract_level()`, slice/factor lengths validated.
@@ -419,8 +421,9 @@ pub fn contract_slices_groups_and_bridge(
     match x86_contract_level() {
         X86ContractLevel::Avx512 => {
             // SAFETY: AVX-512F/VL/BW/VBMI/GFNI checked by `x86_contract_level()`, inputs validated.
-            let groups =
-                unsafe { x86::contract_slices_groups(words, records, slice_indices, group_weights) };
+            let groups = unsafe {
+                x86::contract_slices_groups(words, records, slice_indices, group_weights)
+            };
             // SAFETY: same validated inputs and feature check.
             let bridge =
                 unsafe { x86::contract_slices_bridge(words, records, slice_indices, e1, e2) };

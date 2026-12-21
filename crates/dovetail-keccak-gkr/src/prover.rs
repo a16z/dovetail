@@ -5,11 +5,15 @@
 //! One layer makes three passes over the bits of the states it reduces to:
 //!
 //! 1. the product polynomial, before its evaluation point `s` is known;
-//! 2. the first sumcheck rounds, over the packs of half a block, as sums of bit-level products;
-//! 3. one field element per half block and position, for the rounds that remain.
+//! 2. the first `SKIP = 3` sumcheck rounds, over groups of 8 packs (four groups per block),
+//!    as sums of bit-level products;
+//! 3. one standard-basis `GF(2^128)` element per group and position (`Tables` / `Tail`),
+//!    for the rounds that remain.
 //!
-//! From `s` on, everything stays in the power basis of `s` ([`crate::power`]) until the tables
-//! are down to one row.
+//! Note on scratch memory: reducing `SKIP` from 4 to 3 doubles the scratch table
+//! (`1.5 * 2^(y_vars - 3) * 3200 * 8` bytes: 150 MiB at 32,768 records ML-DSA-44;
+//! 300 MiB at 65,536 ML-DSA-44 and 600 MiB at 65,536 ML-DSA-65/87) in exchange for
+//! cutting `Skip` and `Tables` work across both ARM and x86.
 
 use crate::primitives::field::gf2_64::mul_wide;
 use crate::primitives::field::{F, FIELD_BITS, FIELD_WORDS, WORD_BITS};
@@ -27,7 +31,7 @@ use crate::witness::BLOCK_WORDS;
 /// The pattern index of a binary assignment.
 fn ternary(b: usize) -> usize {
     (0..SKIP).fold(0, |acc, k| {
-        acc + (b >> k & 1) * 3usize.pow(u32::try_from(k).expect("four variables"))
+        acc + (b >> k & 1) * 3usize.pow(u32::try_from(k).expect("SKIP fits u32"))
     })
 }
 
@@ -81,7 +85,7 @@ struct ProductChunk([u64; CHUNK_WORDS]);
 impl ProductChunk {
     const ZERO: Self = Self([0; CHUNK_WORDS]);
 
-    /// Pack all 32 48-bit products into six 32-byte chunks (four products per three words).
+    /// Pack all 32 48-bit products into three 64-byte chunks (four products per three words).
     #[inline(always)]
     fn pack_all(products: &[u64; PACKS]) -> [Self; CHUNKS] {
         let mut words = [0u64; CHUNKS * CHUNK_WORDS];
@@ -98,7 +102,11 @@ impl ProductChunk {
             ];
         }
         std::array::from_fn(|c| {
-            Self(words[c * CHUNK_WORDS..(c + 1) * CHUNK_WORDS].try_into().unwrap())
+            Self(
+                words[c * CHUNK_WORDS..(c + 1) * CHUNK_WORDS]
+                    .try_into()
+                    .unwrap(),
+            )
         })
     }
 
@@ -749,7 +757,7 @@ pub fn prove_layer(
     let field = PowerField::new(s).ok_or(crate::ProveError::SubfieldChallenge)?;
 
     // The packs of a group, from sums of bit-level products. Each pack's sum is already folded
-    // over both halves of a block.
+    // over all four groups of a block.
     let binary: [F; GROUP] = std::array::from_fn(|q| poly_eval(&per_group[q], s));
     let mut sums =
         tracing::info_span!("Skip").in_scope(|| Isa::skip_sums(layer, claim, &field, s, &binary));
