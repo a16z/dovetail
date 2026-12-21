@@ -511,6 +511,7 @@ pub mod avx2 {
                     }
                     for (half, sum) in acc.0.iter_mut().zip(&sums) {
                         for (lanes, &value) in half[2 * run..][..2].iter_mut().zip(sum) {
+                            #[allow(clippy::cast_ptr_alignment)]
                             let p = lanes.0.as_mut_ptr().add(2 * sub).cast::<__m256i>();
                             _mm256_storeu_si256(p, _mm256_xor_si256(_mm256_loadu_si256(p), value));
                         }

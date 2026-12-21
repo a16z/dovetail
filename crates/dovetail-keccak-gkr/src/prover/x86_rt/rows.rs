@@ -24,6 +24,7 @@ unsafe fn pclmul(
     groups.add_rows_portable(payloads, rows, sums);
 }
 
+#[allow(clippy::too_many_lines, clippy::cast_ptr_alignment)]
 #[target_feature(enable = "avx2,pclmulqdq")]
 unsafe fn avx2(
     groups: &Groups,
@@ -235,6 +236,7 @@ unsafe fn avx2(
 
 /// Explicit 512-bit AVX-512 bucket accumulation and fold using `_mm512_ternarylogic_epi64::<0x96>`
 /// (3-way 512-bit XOR in one instruction).
+#[allow(clippy::too_many_lines, clippy::cast_ptr_alignment)]
 #[target_feature(enable = "avx512f,avx512bw,vpclmulqdq,gfni,pclmulqdq")]
 unsafe fn avx512(
     groups: &Groups,

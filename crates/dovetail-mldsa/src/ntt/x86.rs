@@ -1,4 +1,4 @@
-//! x86_64 AVX-512F (16-wide) and AVX2 (8-wide) ML-DSA NTT, inverse NTT, and
+//! `x86_64` AVX-512F (16-wide) and AVX2 (8-wide) ML-DSA NTT, inverse NTT, and
 //! pointwise Montgomery multiply-accumulate kernels.
 //!
 //! Every entry point returns the exact same `i32` coefficients bit for bit as
@@ -134,6 +134,7 @@ static TWIDDLES_QINV: [i32; RING_DEGREE] = build_zeta_qinv();
 static NEG_TWIDDLES: [i32; RING_DEGREE] = build_neg_zeta();
 static NEG_TWIDDLES_QINV: [i32; RING_DEGREE] = build_neg_zeta_qinv();
 
+#[allow(clippy::wildcard_imports, clippy::too_many_lines)]
 mod avx512 {
     use super::*;
 
@@ -588,6 +589,7 @@ mod avx512 {
     }
 }
 
+#[allow(clippy::wildcard_imports, clippy::too_many_lines)]
 mod avx2 {
     use super::*;
 

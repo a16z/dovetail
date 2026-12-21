@@ -243,6 +243,7 @@ impl ResidueTieProver {
         let live_slices = layout.live_slices.min(words.len() / slice_words);
         // Process up to 4 slices per task so each 64-record block of `per_rec_limbs`
         // (6 KiB) stays L1D-resident and is reused across 4 slices (4x less L2/L3 read traffic).
+        #[allow(clippy::items_after_statements)]
         const SLICE_GROUP: usize = 4;
         let contract_group = |group_words: &[u64]| -> [Ext2; SLICE_GROUP] {
             let count = group_words.len() / slice_words;

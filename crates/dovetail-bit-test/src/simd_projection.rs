@@ -435,7 +435,7 @@ pub(crate) unsafe fn centered_popcount_grid_avx2<const R: usize, const S: usize>
 
 #[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "avx2")]
-#[allow(clippy::cast_possible_wrap)] // The caller checks the lane sum bound 64 * len <= i64::MAX.
+#[allow(clippy::cast_possible_wrap, clippy::too_many_lines)] // The caller checks the lane sum bound 64 * len <= i64::MAX.
 unsafe fn centered_grid_avx2<const R: usize, const S: usize>(
     sources: &[&[u64]; S],
     active: &[&[u64]; R],
@@ -490,10 +490,10 @@ unsafe fn centered_grid_avx2<const R: usize, const S: usize>(
         let mut word = 0;
         while word + 32 <= len {
             let mut x_blk = [[zero; S]; 8];
-            for k in 0..8 {
+            for (k, slot) in x_blk.iter_mut().enumerate() {
                 let off = word + 4 * k;
                 for s in 0..S {
-                    x_blk[k][s] = _mm256_loadu_si256(sources[s].as_ptr().add(off).cast());
+                    slot[s] = _mm256_loadu_si256(sources[s].as_ptr().add(off).cast());
                 }
             }
             for r in 0..R {

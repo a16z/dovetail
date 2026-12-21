@@ -2,10 +2,18 @@
 //! for Keccak GKR `Tables` and `Tail` rounds (`SKIP = 3`, `GROUP = 8`, `GROUPS_PER_BLOCK = 4`).
 //!
 //! Uses carry-less multiply against `0x87` (`1 + x + x^2 + x^7`) for 2-`clmul`/element
-//! reduction (3x fewer carry-less multiplies than dense PowerField Barrett reduction):
-//! - AArch64: 2-wide NEON `pmull` + 32 KiB L1-tiled `veor3q_u64` table folding.
-//! - x86_64: 4-wide AVX-512 `vpclmulqdq` + `vpternlogq`, 2-wide AVX2 `vpclmulqdq`,
+//! reduction (3x fewer carry-less multiplies than dense `PowerField` Barrett reduction):
+//! - `AArch64`: 2-wide NEON `pmull` + 32 KiB L1-tiled `veor3q_u64` table folding.
+//! - `x86_64`: 4-wide AVX-512 `vpclmulqdq` + `vpternlogq`, 2-wide AVX2 `vpclmulqdq`,
 //!   1-wide PCLMUL `0x87`, and 16 KiB L1-tiled `Tables` folding (fits Zen 4's 32 KiB L1D).
+
+#![allow(
+    clippy::similar_names,
+    clippy::cast_ptr_alignment,
+    clippy::wildcard_imports,
+    clippy::large_stack_arrays,
+    clippy::needless_range_loop
+)]
 
 use crate::basis::PolyEval;
 use crate::kernels::{GROUP, GROUPS_PER_BLOCK};
@@ -66,13 +74,11 @@ pub(super) fn fold_keccak_row_groups(
         unsafe {
             neon::fold_keccak_row_groups_neon(block, start, tables, dst);
         }
-        return;
     }
 
     #[cfg(target_arch = "x86_64")]
     {
         x86::fold_keccak_row_groups(block, start, tables, dst);
-        return;
     }
 
     #[cfg(not(any(aarch64_neon_le, target_arch = "x86_64")))]
@@ -139,13 +145,13 @@ pub(super) fn fold_row_planes(
     #[cfg(target_arch = "x86_64")]
     {
         x86::fold_row_planes(dst, lo, hi, rho, len);
-        return;
     }
     #[cfg(not(target_arch = "x86_64"))]
     fold_row_planes_portable(dst, lo, hi, rho, len);
 }
 
 #[inline]
+#[allow(clippy::needless_pass_by_value)]
 fn fold_row_planes_portable(
     dst: (&mut [u64], &mut [u64]),
     lo: (&[u64], &[u64]),
@@ -207,7 +213,6 @@ pub(super) fn chi_lane_dots(
         x86::chi_lane_dots(
             zero, infinity, endpoint, weights, constant, a0, a1, b0, b1, kappa, width, direct,
         );
-        return;
     }
     #[cfg(not(target_arch = "x86_64"))]
     chi_lane_dots_portable(
@@ -634,11 +639,7 @@ mod x86 {
                 // SAFETY: `detect_level` verified AVX-512F + AVX-512VL.
                 unsafe { fold_rows_avx512vl(block, start, tables, dst) }
             }
-            StdLevel::Avx2Vpclmul | StdLevel::Avx2Pclmul | StdLevel::Pclmul => {
-                // SAFETY: SSE2 is baseline on x86_64.
-                unsafe { fold_rows_sse2(block, start, tables, dst) }
-            }
-            StdLevel::Portable => {
+            StdLevel::Avx2Vpclmul | StdLevel::Avx2Pclmul | StdLevel::Pclmul | StdLevel::Portable => {
                 // SAFETY: SSE2 is baseline on x86_64.
                 unsafe { fold_rows_sse2(block, start, tables, dst) }
             }
@@ -796,7 +797,7 @@ mod x86 {
                     avx512::chi_lane_dots(
                         zero, infinity, endpoint, weights, constant, a0, a1, b0, b1, kappa, width,
                         direct,
-                    )
+                    );
                 }
             }
             StdLevel::Avx2Vpclmul => {
@@ -805,7 +806,7 @@ mod x86 {
                     avx2_vpclmul::chi_lane_dots(
                         zero, infinity, endpoint, weights, constant, a0, a1, b0, b1, kappa, width,
                         direct,
-                    )
+                    );
                 }
             }
             StdLevel::Avx2Pclmul | StdLevel::Pclmul => {
@@ -814,7 +815,7 @@ mod x86 {
                     pclmul::chi_lane_dots(
                         zero, infinity, endpoint, weights, constant, a0, a1, b0, b1, kappa, width,
                         direct,
-                    )
+                    );
                 }
             }
             StdLevel::Portable => chi_lane_dots_portable(

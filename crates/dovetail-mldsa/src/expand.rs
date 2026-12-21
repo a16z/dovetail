@@ -104,14 +104,6 @@ pub fn expand_matrices_with_usage(
     seeds: &[[u8; 32]],
     entries: &mut [&mut Coefficients],
 ) -> Vec<crate::Result<MatrixUsage>> {
-    #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
-    if let Some(token) = dovetail_keccak::Sha3Token::detect() {
-        let cells = params.k * params.l;
-        if cells.is_multiple_of(2) {
-            return expand_matrices_with_usage_sha3_inreg(token, params, seeds, entries);
-        }
-    }
-
     struct ExpandWithUsage<'a, 'e> {
         params: &'a Params,
         seeds: &'a [[u8; 32]],
@@ -123,6 +115,14 @@ pub fn expand_matrices_with_usage(
         fn call_once<B: Backend>(self) {
             *self.result =
                 expand_matrices_with_usage_on::<B>(self.params, self.seeds, self.entries);
+        }
+    }
+
+    #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+    if let Some(token) = dovetail_keccak::Sha3Token::detect() {
+        let cells = params.k * params.l;
+        if cells.is_multiple_of(2) {
+            return expand_matrices_with_usage_sha3_inreg(token, params, seeds, entries);
         }
     }
 
@@ -185,10 +185,7 @@ fn expand_matrices_with_usage_sha3_inreg(
         let seed_words: [u64; 4] = core::array::from_fn(|i| {
             u64::from_le_bytes(seed[8 * i..8 * i + 8].try_into().expect("8-byte word"))
         });
-        for (pair, pair_entries) in seed_entries.chunks_exact_mut(2).enumerate() {
-            let [e0_slice, e1_slice] = pair_entries else {
-                unreachable!()
-            };
+        for (pair, [e0_slice, e1_slice]) in seed_entries.as_chunks_mut::<2>().0.iter_mut().enumerate() {
             let e0 = 2 * pair;
             let e1 = e0 + 1;
             let s0 = (e0 % cols) as u64

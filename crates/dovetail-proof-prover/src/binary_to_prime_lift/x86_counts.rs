@@ -78,12 +78,12 @@ fn counter() -> RowCounter {
 }
 
 pub(super) fn fill_rows(bits: &[u64], row_words: usize, masks: &[u64], counts: &mut [u32]) {
+    const ROW_BATCH: usize = 4;
     if bits.is_empty() || row_words == 0 {
         counts.fill(0);
         return;
     }
     let kernel = counter();
-    const ROW_BATCH: usize = 4;
     #[cfg(feature = "parallel")]
     counts
         .par_chunks_mut(ROW_BATCH * LIFT_TERMS)

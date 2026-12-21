@@ -121,7 +121,7 @@ macro_rules! products {
                 let values = match input {
                     Input::Matrix(poly) => {
                         let slice = &poly.as_chunks::<$n>().0[chunk];
-                        debug_assert!(slice.iter().all(|&w| w >= 0 && (w as u32) < Q));
+                        debug_assert!(slice.iter().all(|&w| w >= 0 && w.cast_unsigned() < Q));
                         // SAFETY: `[i32; $n]` has identical layout to `[u32; $n]` and
                         // non-negative ML-DSA coefficients are already canonical `u32`.
                         $widen(unsafe { $load_half(slice.as_ptr().cast()) })

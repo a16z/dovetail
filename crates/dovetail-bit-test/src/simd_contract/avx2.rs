@@ -1,6 +1,6 @@
-//! x86_64 AVX2 bit-slice contraction for groups, bridge, and fused groups+bridge.
+//! `x86_64` AVX2 bit-slice contraction for groups, bridge, and fused groups+bridge.
 //!
-//! Used on x86_64 CPUs with AVX2 that lack AVX-512F/VL/BW/VBMI/GFNI (or when
+//! Used on `x86_64` CPUs with AVX2 that lack AVX-512F/VL/BW/VBMI/GFNI (or when
 //! selected via `DOVETAIL_BIT_TEST_CONTRACT=avx2`). Uses an AVX2 8x64 bit transpose
 //! (`unpack` + `pmovmskb`) and branchless 256-bit lazy mod-`(2^64 - 59)` additions.
 
@@ -65,10 +65,10 @@ unsafe fn build_packed_lut_avx2(weights: &[E], modulus: __m256i, sign: __m256i) 
         weights[0].c0().to_canonical_u64(),
         weights[0].c1().to_canonical_u64(),
     ];
-    for bit in 1..count {
+    for (bit, weight) in weights.iter().enumerate().skip(1) {
         let span = 1_usize << bit;
-        let w0 = weights[bit].c0().to_canonical_u64() as i64;
-        let w1 = weights[bit].c1().to_canonical_u64() as i64;
+        let w0 = weight.c0().to_canonical_u64() as i64;
+        let w1 = weight.c1().to_canonical_u64() as i64;
         let wv = _mm256_set_epi64x(w1, w0, w1, w0);
         let mut off = 0;
         while off < span {

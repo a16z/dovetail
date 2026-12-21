@@ -456,6 +456,7 @@ impl Round {
     }
 
     /// Reduce the accumulated pair dots to `F`, scale by `eq`, and add into `sums`.
+    #[allow(clippy::unused_self)]
     fn accumulate_pair(
         &self,
         sums: &mut RoundSums,
@@ -501,6 +502,7 @@ impl Round {
         self.accumulate_pair(sums, zero, infinity, endpoint, eq, one);
     }
 
+    #[allow(clippy::unused_self)]
     fn finish(&self, sums: &RoundSums) -> (F, F, F) {
         (sums.0.reduce(), sums.1.reduce(), sums.2.reduce())
     }

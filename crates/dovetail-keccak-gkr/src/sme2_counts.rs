@@ -298,6 +298,7 @@ fn pack_strip_and_pops(
 /// Try to fill `counts` (`num_rows * 128`) using macOS SME2 `BMOPA`.
 /// Returns `true` if SME2 handled the call, `false` to fall back to NEON.
 #[must_use]
+#[allow(clippy::too_many_lines)]
 pub fn try_fill_rows_128(
     bits: &[u64],
     row_words: usize,

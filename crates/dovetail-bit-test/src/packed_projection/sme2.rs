@@ -193,8 +193,22 @@ fn pack_strip_u64(src: &[u64], per: usize, start_row: usize, valid: usize, dst: 
     }
 }
 
+#[derive(Clone, Copy)]
+struct SendPtrs(*const *const Vector);
+// SAFETY: `row_ptrs` points into immutable `pos_strips`/`neg_strips` alive for the parallel region.
+unsafe impl Sync for SendPtrs {}
+impl SendPtrs {
+    #[inline(always)]
+    fn as_ptr(self) -> *const *const Vector {
+        self.0
+    }
+}
+
+type BatchOutput = (usize, usize, Vec<i64>, i64, i64);
+
 /// Attempt SME2 `BMOPA`/`BMOPS` first-layer projection. Returns `None` if SME2
 /// is unavailable or a worker thread declines streaming mode.
+#[allow(clippy::too_many_lines)]
 pub(super) fn try_first_layer_sme2(
     c: &PackedCore,
     words: &[u64],
@@ -234,7 +248,7 @@ pub(super) fn try_first_layer_sme2(
             positive[base + w] = p;
             pos_cnt += u64::from(p.count_ones());
         }
-        bias[r] = pos_cnt as i64 - neg_counts[r] as i64;
+        bias[r] = pos_cnt.cast_signed() - neg_counts[r].cast_signed();
     }
 
     let strip_vecs = 2 * per;
@@ -270,21 +284,11 @@ pub(super) fn try_first_layer_sme2(
             row_ptrs.push(neg_strips[(4 * g + k) * strip_vecs..].as_ptr());
         }
     }
-    #[derive(Clone, Copy)]
-    struct SendPtrs(*const *const Vector);
-    // SAFETY: `row_ptrs` points into immutable `pos_strips`/`neg_strips` alive for the parallel region.
-    unsafe impl Sync for SendPtrs {}
-    impl SendPtrs {
-        #[inline(always)]
-        fn as_ptr(self) -> *const *const Vector {
-            self.0
-        }
-    }
     let ptrs = SendPtrs(row_ptrs.as_ptr());
 
     let batch_blocks = SOURCE_BATCH_STRIPS * LANES;
     let batches: Vec<usize> = (0..live_blocks).step_by(batch_blocks).collect();
-    let compute_batch = |&start: &usize| -> Option<Option<(usize, usize, Vec<i64>, i64, i64)>> {
+    let compute_batch = |&start: &usize| -> Option<Option<BatchOutput>> {
         let end = (start + batch_blocks).min(live_blocks);
         let slice = &words[start * per..end * per];
         if slice.iter().all(|&w| w == 0) {
@@ -319,9 +323,9 @@ pub(super) fn try_first_layer_sme2(
                 let r_count = (rows - r_base).min(COLS);
                 for (s, row_vals) in tile.iter().enumerate().take(valid_s) {
                     let col = s_off + s;
-                    for r in 0..r_count {
+                    for (r, &rv) in row_vals.iter().enumerate().take(r_count) {
                         let rr = r_base + r;
-                        let val = (i64::from(row_vals[r]) + bias[rr]) >> 1;
+                        let val = (i64::from(rv) + bias[rr]) >> 1;
                         rlo = rlo.min(val);
                         rhi = rhi.max(val);
                         local[rr * len + col] = val;

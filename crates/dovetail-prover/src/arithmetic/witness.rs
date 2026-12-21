@@ -189,10 +189,10 @@ fn dense_tile<P: ParamSet, const C: usize>(
         tile_eq_sum += er;
         let c0 = er.c0().to_canonical_u64();
         let c1 = er.c1().to_canonical_u64();
-        let w_lo0 = c0 as u32 as u64;
-        let w_hi0 = (c0 >> 32) as u32 as u64;
-        let w_lo1 = c1 as u32 as u64;
-        let w_hi1 = (c1 >> 32) as u32 as u64;
+        let w_lo0 = u64::from(c0 as u32);
+        let w_hi0 = u64::from((c0 >> 32) as u32);
+        let w_lo1 = u64::from(c1 as u32);
+        let w_hi1 = u64::from((c1 >> 32) as u32);
         let rec_off = (start + t) * C;
         let z_rec = &z[rec_off..rec_off + C];
         let l_rec = &low[rec_off..rec_off + C];
@@ -298,6 +298,7 @@ pub fn compute_slices_for<'a, P: ParamSet, const C: usize, const G: i32>(
     let mut v_words = vec![0_u64; 2 * slice_words];
     let (q_slice, r_slice) = v_words.split_at_mut(slice_words);
 
+    #[allow(clippy::type_complexity)]
     let fill_rec = |(t, (((q_out, r_out), qw_out), rw_out)): (
         usize,
         (((&mut [i64], &mut [i32]), &mut [u64]), &mut [u64]),

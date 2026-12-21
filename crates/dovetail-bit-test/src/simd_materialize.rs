@@ -36,8 +36,8 @@ pub fn materialize(bits: &PackedBits, weights: &[E], tail: usize) -> Option<Vec<
             return Some(unsafe { x86::materialize(bits, weights, tail) });
         }
         X86MaterializeLevel::Avx2 => {
-            // SAFETY: AVX2 checked by `x86_materialize_level`; shape checks above.
             let zero = vec![false; weights.len()];
+            // SAFETY: AVX2 checked by `x86_materialize_level`; shape checks above.
             return Some(unsafe { x86_avx2::materialize_parallel(bits, weights, &zero, tail) });
         }
         X86MaterializeLevel::Portable => {}

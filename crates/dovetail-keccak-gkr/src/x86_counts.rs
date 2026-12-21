@@ -129,6 +129,7 @@ unsafe fn popcnt(row: &[u64], masks: &[u64], out: &mut [u32]) {
 }
 
 #[inline]
+#[allow(clippy::many_single_char_names)]
 #[target_feature(enable = "avx2")]
 unsafe fn csa(a: __m256i, b: __m256i, c: __m256i) -> (__m256i, __m256i) {
     let u = _mm256_xor_si256(a, b);
@@ -159,6 +160,7 @@ unsafe fn hsum_u64x4(v: __m256i) -> u32 {
 }
 
 #[inline]
+#[allow(clippy::too_many_lines)]
 #[target_feature(enable = "avx2,popcnt")]
 unsafe fn avx2_pair(row: &[u64], m0: &[u64], m1: &[u64]) -> (u32, u32) {
     let lookup = _mm256_setr_epi8(
@@ -439,10 +441,10 @@ unsafe fn avx512(row: &[u64], masks: &[u64], out: &mut [u32]) {
                 );
             }
         }
-        let mut c0 = _mm512_reduce_add_epi64(a0) as u32;
-        let mut c1 = _mm512_reduce_add_epi64(a1) as u32;
-        let mut c2 = _mm512_reduce_add_epi64(a2) as u32;
-        let mut c3 = _mm512_reduce_add_epi64(a3) as u32;
+        let mut c0 = _mm512_reduce_add_epi64(a0).cast_unsigned() as u32;
+        let mut c1 = _mm512_reduce_add_epi64(a1).cast_unsigned() as u32;
+        let mut c2 = _mm512_reduce_add_epi64(a2).cast_unsigned() as u32;
+        let mut c3 = _mm512_reduce_add_epi64(a3).cast_unsigned() as u32;
         for j in 0..tail.len() {
             let b = tail[j];
             c0 += (b & t0[j]).count_ones();
@@ -469,7 +471,7 @@ unsafe fn avx512(row: &[u64], masks: &[u64], out: &mut [u32]) {
             };
             sums = _mm512_add_epi64(sums, _mm512_popcnt_epi64(v));
         }
-        let mut total = _mm512_reduce_add_epi64(sums) as u32;
+        let mut total = _mm512_reduce_add_epi64(sums).cast_unsigned() as u32;
         for (&bits, &selected) in tail.iter().zip(rest) {
             total += (bits & selected).count_ones();
         }
@@ -536,7 +538,7 @@ unsafe fn avx512_batch(
             }
             for ri in 0..4 {
                 for mi in 0..4 {
-                    let mut total = _mm512_reduce_add_epi64(acc[ri][mi]) as u32;
+                    let mut total = _mm512_reduce_add_epi64(acc[ri][mi]).cast_unsigned() as u32;
                     for j in tail_start..row_words {
                         // SAFETY: `j < row_words`.
                         unsafe {

@@ -606,6 +606,7 @@ unsafe fn popcount_words_avx2(src: &[u64]) -> u64 {
 /// AVX2 tiled pairwise XOR-popcount: processes 2x2 outer tiles with shared loads
 /// and 31-vector byte-accumulated `vpshufb` popcounts (fits in 16 YMM registers).
 #[cfg(target_arch = "x86_64")]
+#[allow(clippy::too_many_lines)]
 #[target_feature(enable = "avx2")]
 unsafe fn accumulate_tile_pairs_avx2(
     buffer: &[u64],

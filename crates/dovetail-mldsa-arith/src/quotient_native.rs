@@ -253,6 +253,7 @@ fn pack_residues_poly(poly: &Coefficients, dst: &mut [u8]) {
     clippy::items_after_statements,
     reason = "the helper is declared where it is used"
 )]
+#[allow(clippy::too_many_lines)]
 pub fn expand_packed_keys_batch(set: ParameterSet, pks: &[&[u8]], dst: &mut [u8]) -> Result<()> {
     let params = set.params();
     let key_bytes = packed_key_bytes(set);

@@ -959,6 +959,7 @@ pub(super) mod avx2 {
     /// 3-pass in-register 1-level Karatsuba (`p0`, `p1`, `p2`), zero stack buffers,
     /// max 10 YMM registers live per pass.
     #[inline]
+    #[allow(clippy::too_many_lines)]
     #[target_feature(enable = "avx2")]
     fn add_products(left: [&[u32]; DEGREE], right: [&[u32]; DEGREE], sums: &mut [u64; PRODUCT]) {
         let count = left[0].len();
@@ -1427,9 +1428,9 @@ pub(super) mod avx2 {
                     // SAFETY: `s_base + m * stride + i + 4 <= (b + 1) * M * stride <= src.len()`
                     // and `i + 4 <= stride == dst.len()`.
                     unsafe {
-                        for m in 0..M {
+                        for (m, &w_m) in wv.iter().enumerate() {
                             let sv = load_widen4(src.as_ptr().add(s_base + m * stride + i));
-                            acc = _mm256_add_epi64(acc, _mm256_mul_epu32(wv[m], sv));
+                            acc = _mm256_add_epi64(acc, _mm256_mul_epu32(w_m, sv));
                         }
                         store4(dst.as_mut_ptr().add(i), reduce55_4(acc));
                     }
@@ -1510,7 +1511,7 @@ pub(super) mod avx2 {
                             let vhi = reduce55_4(hi_acc);
                             store4(dst_lo.as_mut_ptr().add(i), vlo);
                             store4(dst_hi.as_mut_ptr().add(i), vhi);
-                            let diff = _mm_sub_epi32(_mm_add_epi32_128(vhi, vq128), vlo);
+                            let diff = _mm_sub_epi32(add_epi32_128(vhi, vq128), vlo);
                             store4(value_steps[coord].as_mut_ptr().add(i), diff);
                         }
                         i += W;
@@ -1556,7 +1557,7 @@ pub(super) mod avx2 {
 
     #[inline]
     #[target_feature(enable = "avx2")]
-    fn _mm_add_epi32_128(a: __m128i, b: __m128i) -> __m128i {
+    fn add_epi32_128(a: __m128i, b: __m128i) -> __m128i {
         std::arch::x86_64::_mm_add_epi32(a, b)
     }
 
@@ -2171,9 +2172,9 @@ pub(super) mod avx512 {
                     // SAFETY: `s_base + m * stride + i + 8 <= (b + 1) * M * stride <= src.len()`
                     // and `i + 8 <= stride == dst.len()`.
                     unsafe {
-                        for m in 0..M {
+                        for (m, &w_m) in wv.iter().enumerate() {
                             let sv = load_widen8(src.as_ptr().add(s_base + m * stride + i));
-                            acc = _mm512_add_epi64(acc, _mm512_mul_epu32(wv[m], sv));
+                            acc = _mm512_add_epi64(acc, _mm512_mul_epu32(w_m, sv));
                         }
                         store8(dst.as_mut_ptr().add(i), reduce55_8(acc));
                     }
