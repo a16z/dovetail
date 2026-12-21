@@ -111,7 +111,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Install taplo
-        uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
+        uses: taiki-e/install-action@17db32337b3715288dea8304bf85edea507ed2df # v2.91.4
         with:
           tool: taplo-cli
       - name: taplo fmt --check
@@ -141,7 +141,7 @@ jobs:
         with:
           cache: false
       - name: Install cargo-machete
-        uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
+        uses: taiki-e/install-action@17db32337b3715288dea8304bf85edea507ed2df # v2.91.4
         with:
           tool: cargo-machete
       - name: Unused dependencies (workspace)
@@ -289,7 +289,7 @@ jobs:
           shared-key: ci-tests-mldsa
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Install cargo-nextest
-        uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
+        uses: taiki-e/install-action@17db32337b3715288dea8304bf85edea507ed2df # v2.91.4
         with:
           tool: cargo-nextest
       - name: Build and archive the test binaries
@@ -345,7 +345,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Install cargo-nextest
-        uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
+        uses: taiki-e/install-action@17db32337b3715288dea8304bf85edea507ed2df # v2.91.4
         with:
           tool: cargo-nextest
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -453,7 +453,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Install cargo-nextest
         if: github.event_name != 'pull_request'
-        uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
+        uses: taiki-e/install-action@17db32337b3715288dea8304bf85edea507ed2df # v2.91.4
         with:
           tool: cargo-nextest
       - if: github.event_name != 'pull_request'
@@ -660,7 +660,7 @@ jobs:
           shared-key: ci-tests-mldsa-${{ matrix.group }}
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Install cargo-nextest
-        uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
+        uses: taiki-e/install-action@17db32337b3715288dea8304bf85edea507ed2df # v2.91.4
         with:
           tool: cargo-nextest
       - name: Run workspace tests
