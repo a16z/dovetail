@@ -21,11 +21,14 @@ use crate::params::{Q, RING_DEGREE};
 #[cfg(any(test, not(all(target_arch = "aarch64", target_feature = "neon"))))]
 use crate::reduce::montgomery_reduce;
 
-// The crate denies unsafe code, which NEON intrinsics need; this module is the
-// one exception and must stay so. Each such block in it has a safety comment.
+// The crate denies unsafe code, which SIMD intrinsics need; these modules are
+// the exceptions and every unsafe block in them carries a safety comment.
 #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
 #[allow(unsafe_code)]
 mod neon;
+#[cfg(target_arch = "x86_64")]
+#[allow(unsafe_code)]
+mod x86;
 
 /// Primitive 512th root of unity mod `q` (FIPS 204).
 pub const ZETA: u64 = 1753;
@@ -86,7 +89,12 @@ pub(crate) const ZETAS: [i32; RING_DEGREE] = build_zetas();
 pub fn ntt(a: &mut [i32; RING_DEGREE]) {
     #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
     neon::forward(a);
-    #[cfg(not(all(target_arch = "aarch64", target_feature = "neon")))]
+    #[cfg(target_arch = "x86_64")]
+    x86::forward(a);
+    #[cfg(not(any(
+        all(target_arch = "aarch64", target_feature = "neon"),
+        target_arch = "x86_64"
+    )))]
     ntt_scalar(a);
 }
 
@@ -127,7 +135,12 @@ fn ntt_scalar(a: &mut [i32; RING_DEGREE]) {
 pub fn invntt_tomont(a: &mut [i32; RING_DEGREE]) {
     #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
     neon::inverse(a);
-    #[cfg(not(all(target_arch = "aarch64", target_feature = "neon")))]
+    #[cfg(target_arch = "x86_64")]
+    x86::inverse(a);
+    #[cfg(not(any(
+        all(target_arch = "aarch64", target_feature = "neon"),
+        target_arch = "x86_64"
+    )))]
     invntt_tomont_scalar(a);
 }
 
@@ -170,7 +183,12 @@ pub(crate) fn add_products(
 ) {
     #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
     neon::add_products(sum, x, y);
-    #[cfg(not(all(target_arch = "aarch64", target_feature = "neon")))]
+    #[cfg(target_arch = "x86_64")]
+    x86::add_products(sum, x, y);
+    #[cfg(not(any(
+        all(target_arch = "aarch64", target_feature = "neon"),
+        target_arch = "x86_64"
+    )))]
     add_products_scalar(sum, x, y);
 }
 
@@ -198,7 +216,12 @@ pub fn add_reversed_products(
 ) {
     #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
     neon::add_reversed_products(sum, x, y);
-    #[cfg(not(all(target_arch = "aarch64", target_feature = "neon")))]
+    #[cfg(target_arch = "x86_64")]
+    x86::add_reversed_products(sum, x, y);
+    #[cfg(not(any(
+        all(target_arch = "aarch64", target_feature = "neon"),
+        target_arch = "x86_64"
+    )))]
     add_reversed_products_scalar(sum, x, y);
 }
 
