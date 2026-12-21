@@ -1,0 +1,32 @@
+[package]
+workspace = "../.."
+name = "dovetail-types"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+homepage.workspace = true
+publish.workspace = true
+description = "ML-DSA parameter sets, bit-table layouts and Dovetail v1 statement and proof codecs."
+
+[features]
+parallel-verifier = ["dep:rayon"]
+# Layout and framing references for the aggregate unit tests.
+test-layout = []
+
+[dependencies]
+dovetail-bit-test.workspace = true
+dovetail-commitment = { workspace = true, default-features = true }
+dovetail-hash.workspace = true
+dovetail-keccak.workspace = true
+dovetail-mldsa.workspace = true
+dovetail-proof.workspace = true
+dovetail-mldsa-arith.workspace = true
+dovetail-tables.workspace = true
+jolt-field.workspace = true
+rayon = { workspace = true, optional = true }
+
+[lints]
+workspace = true

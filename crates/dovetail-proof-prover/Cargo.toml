@@ -1,0 +1,53 @@
+[package]
+workspace = "../.."
+name = "dovetail-proof-prover"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+homepage.workspace = true
+publish.workspace = true
+
+[features]
+default = []
+trace = ["dovetail-proof/trace"]
+test-hooks = ["dovetail-proof/test-hooks", "akita-pcs/false-claim-test-seam"]
+# A parallel verifier can share CPU kernels with a serial prover.
+parallel-cpu = ["akita-cpu-backend/parallel"]
+parallel = [
+  "dovetail-proof/parallel",
+  "dep:rayon",
+  "parallel-cpu",
+  "akita-pcs/parallel",
+]
+
+[lints]
+workspace = true
+
+[dependencies]
+dovetail-keccak-gkr = { workspace = true, features = ["lift-counts"] }
+dovetail-commitment = { workspace = true, default-features = true }
+dovetail-proof = { workspace = true, features = ["prover"] }
+akita-cpu-backend.workspace = true
+akita-error.workspace = true
+akita-params.workspace = true
+akita-pcs.workspace = true
+akita-prover = { workspace = true }
+akita-serialization.workspace = true
+akita-types = { workspace = true, features = ["binary"] }
+jolt-field.workspace = true
+rayon = { workspace = true, optional = true }
+tracing.workspace = true
+
+[dev-dependencies]
+akita-config.workspace = true
+akita-transcript = { workspace = true, features = [
+  "prover",
+  "transcript-keccak",
+] }
+
+[package.metadata.cargo-machete]
+# No Rust file imports it: the entry pins the library's prover crate, and the revision test of `dovetail-commitment` reads this line.
+ignored = ["akita-prover"]

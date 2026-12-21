@@ -1,0 +1,15 @@
+[env]
+# The stack, in bytes, of every thread that a process started by Cargo spawns
+# without a size of its own: 8 MiB, the floor that the command line gives its
+# pool workers (`WORKER_STACK_BYTES` in `dovetail-cli`), in place of the
+# 2 MiB default. The tests run their kernels on Rayon's global pool, whose
+# workers have the default stack, and every test thread of a test executable
+# shares that pool. A worker that waits in a fork runs other pending work on
+# top of its own frames, so with many tests in flight it stacks pieces of
+# several tests' kernels; the commitment library's digit product holds about
+# 62 KiB of scratch in each split level of its parallel loop, and a worker of
+# a test line was measured past 2 MiB. The value is a margin and not a bound
+# on that nesting. It is not forced, so a value in the process environment
+# still takes precedence, and a test executable started without Cargo keeps
+# the default unless the variable is set for it.
+RUST_MIN_STACK = "8388608"

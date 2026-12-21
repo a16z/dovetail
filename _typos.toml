@@ -1,0 +1,29 @@
+# Spelling allowlist for `typos` (CI job "Typos"). Every entry is a term of
+# art or a name that the default dictionary misreads as an English typo.
+[default.extend-words]
+# Arm Scalable Matrix Extension, including SME2 feature names.
+sme = "sme"
+# Module-SIS, the lattice assumption behind the Akita commitments.
+msis = "msis"
+# "Thm" abbreviates theorem throughout the specs.
+thm = "thm"
+# Dovetail key schedule artifact extension.
+aks = "aks"
+# Private-input container magic used by the public-input rejection fixture.
+INPT = "INPT"
+# "BA" names the B-before-A execution order in paired benchmark receipts.
+ba = "ba"
+
+# Names in the ML-DSA aggregate sources. Each entry is one whole identifier,
+# accepted in Rust files only: the same letters inside another identifier, or
+# in a specification or README, are still reported.
+[type.rust.extend-identifiers]
+# The integer quotients of one record's live rows in the linear stage.
+quots = "quots"
+# The quotient slice of the committed V: every record's quotients in order.
+v_quots = "v_quots"
+# The second of two evaluations of a target piece (`tlo` is the first); their
+# difference is the step.
+thi = "thi"
+# Records in one inner tile (a sub-tile) of the hash-slice transposition.
+HASH_SLICE_SUBTILE_RECORDS = "HASH_SLICE_SUBTILE_RECORDS"

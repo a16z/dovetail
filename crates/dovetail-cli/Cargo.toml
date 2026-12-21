@@ -1,0 +1,70 @@
+[package]
+workspace = "../.."
+name = "dovetail-cli"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+homepage.workspace = true
+publish.workspace = true
+description = "Strict transport and the command line that proves and verifies ML-DSA aggregates."
+
+[[bin]]
+name = "dovetail"
+path = "src/main.rs"
+# Reserve doc/dovetail for the protocol library. The CLI library has its own docs.
+doc = false
+
+[[example]]
+name = "generate_signed_input"
+required-features = ["prover"]
+
+[features]
+# Verification is always available. Proving and key expansion require prover.
+default = ["parallel"]
+trace = [
+  "dep:tracing-chrome",
+  "dep:tracing-subscriber",
+  "dovetail-verifier/trace",
+  "dovetail-prover?/trace",
+]
+prover = ["dep:dovetail-prover", "dep:sha2"]
+parallel = ["prover", "parallel-verifier", "dovetail-prover?/parallel"]
+parallel-verifier = [
+  "dovetail-verifier/parallel-verifier",
+  "dovetail-prover?/parallel-cpu",
+]
+
+[dependencies]
+dovetail-types.workspace = true
+dovetail-verifier.workspace = true
+dovetail-prover = { workspace = true, optional = true }
+dovetail-commitment = { workspace = true, default-features = true }
+dovetail-mldsa = { workspace = true, default-features = false }
+dovetail-proof = { workspace = true, default-features = false }
+# Even serial verification runs in a pool with a dedicated worker stack.
+rayon.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2 = { workspace = true, optional = true }
+tracing.workspace = true
+tracing-chrome = { workspace = true, optional = true }
+
+# The silent backing observer is part of every Linux CLI run.
+[target.'cfg(target_os = "linux")'.dependencies]
+tracing-subscriber.workspace = true
+
+# Other platforms retain the existing opt-in trace dependency.
+[target.'cfg(not(target_os = "linux"))'.dependencies]
+tracing-subscriber = { workspace = true, optional = true }
+
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true
+
+[dev-dependencies]
+dovetail-mldsa = { workspace = true, features = ["signing"] }
+
+[lints]
+workspace = true

@@ -1,0 +1,75 @@
+{
+  "comparisons": [
+    "lane tensor-weighted claim values",
+    "lane historical grid equals frozen local round polynomial at 0/1/2",
+    "all frozen per-group embedded round coefficients",
+    "all fused round coefficients after group batching",
+    "all per-group per-slot terminal values"
+  ],
+  "compiled_source_sha256": "afde6e41826e0c8e3c34ce5944fac1da9ad6df5f5113d1703ff39a478cd3df66",
+  "compiled_source_slices": [
+    {
+      "first_line": 451,
+      "last_line": 457,
+      "sha256": "e6c821f1c75201bd2c19ac07824f9979a4a5b4cf641821fb9d562af774da5be5",
+      "source": "aerie-frozen/crates/proof-core/src/cross_closure.rs"
+    },
+    {
+      "first_line": 492,
+      "last_line": 963,
+      "sha256": "c77a93cfb98079dd13d1cb5f3f318b0d647d32e1bc95033198dd327573f469e0",
+      "source": "aerie-frozen/crates/proof-core/src/cross_closure.rs"
+    },
+    {
+      "first_line": 1093,
+      "last_line": 1131,
+      "sha256": "94855784082584b185e612090d69f0892f72dd873a32746d8d3cfe00f938b114",
+      "source": "aerie-frozen/crates/proof-core/src/cross_closure.rs"
+    },
+    {
+      "first_line": 1558,
+      "last_line": 1590,
+      "sha256": "2a8c59dac69439e821324400fc600e069f7567c67acb6f9f009725f4976293df",
+      "source": "aerie-frozen/crates/proof-core/src/cross_closure.rs"
+    },
+    {
+      "first_line": 1852,
+      "last_line": 2487,
+      "sha256": "c223ab11b29e3f45816224dac3ca2d4dc54b3d3eba25c099a25043ab1c94f841",
+      "source": "aerie-frozen/crates/proof-core/src/cross_closure.rs"
+    },
+    {
+      "first_line": 482,
+      "last_line": 501,
+      "sha256": "e2892510a1beb0cc5f958580b9e9380982ac77a36e63e66b7e727105760076e5",
+      "source": "crates/mldsa-lane/src/claim_closure.rs"
+    },
+    {
+      "first_line": 977,
+      "last_line": 1011,
+      "sha256": "f81758c528687e3ab4d4d36ff3949d6614881d3d3a4b9d523266be4e51127828",
+      "source": "crates/mldsa-lane/src/claim_closure.rs"
+    }
+  ],
+  "evidence_files": {
+    "aerie-frozen/crates/proof-core/src/cross_closure.rs": "4906f7337ba3117c62cb33ee8437ffe396d5c1ca3ebef85a79f5c59a1af88cd8",
+    "crates/mldsa-lane/src/claim_closure.rs": "3ab5419ba07901994c43f0c58159d54567c51f14d1cbf0fde3d3f35260814a0e"
+  },
+  "exporter_sha256": "68e353700257331cda37fbd348cda1553d931209babcd54fd3d2815424986bed",
+  "field_source_sha256": "4f8ffdb4b42c601c3bdb9d68372bbd0839f5f5089b1215247ad2e9110bfd489b",
+  "fixture_bytes": 1736,
+  "fixture_sha256": "a6da39a810ba23288bbdd8a824fe2249f572d94d108e060bf493ec16efc0d55c",
+  "fixture_version": 1,
+  "format": "S0 framing: 8-byte magic, u64 version/length/group count; bounded nested counts, canonical little-endian limbs, exact EOF",
+  "harness_overlay_sha256": "e4ab0a0a2f6dcd368544e9b093467d00432376337bf2a8de976026226c1b0032",
+  "inputs": "Three groups dimensions 1/3/2, slots 3/2/2, claims 3/3/1; repeated point, mixed monomial/Lagrange, boolean coordinates, zero gamma, unused slots; see exporter.",
+  "overlay": "Copied complete unchanged research Jolt arithmetic source; isolated dependency manifest removes optional PCS, parallel and BN254 edges. External sumcheck trait and UniPoly container are structural shims, serialization marker removed. Fixed gamma/beta/round tape replaces the external transcript driver. Source slices themselves unchanged, including cfg branches (serial selected). Lane historical cfg(test) attribute is outside selected function slice. The lane historical product kernel aliases its TensorWeights name to the frozen TensorWeights implementation, so this comparison independently checks the lane arithmetic loop but shares frozen weight storage and folding; the lane tensor_weights function is separately executed for every input claim value.",
+  "receipt_version": 1,
+  "research_frozen_revision": "224db1154245f9e593390d816cef6f9e2c506d66",
+  "research_jolt_revision": "72dc6451628d8b1dd794147a1f1cc40be0d77963",
+  "research_tree_id": "b3c5c1dd0e7ab484468a2831cb75436f1076a168",
+  "runner_sha256": "dbc0bb62f0535cfbc5ed3b7ca18130ad0af84ec3b3ed919c39134f49ae1a498f",
+  "rustc": "rustc 1.95.0 (59807616e 2026-04-14)",
+  "scope": "Executed unchanged lane tensor_weights and historical product_evaluations, and unchanged frozen FusedGroupProver construction, coefficient generation, round ingestion, short-group embedding and terminal extraction; no reference transcript or PCS executed.",
+  "source_unchanged_after_run": true
+}

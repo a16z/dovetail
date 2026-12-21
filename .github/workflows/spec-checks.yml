@@ -1,0 +1,64 @@
+name: Spec checks
+
+# Run repository policy and script checks on every pull request.
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: ["**"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  spec-scripts:
+    name: Spec arithmetic
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      # Standard library only; each script exits non-zero on any failed check.
+      - name: Check Rust file sizes
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          if [ "$BASE_SHA" = "0000000000000000000000000000000000000000" ]; then
+            BASE_SHA=HEAD
+          fi
+          scripts/check_rust_file_lines.py --base "$BASE_SHA"
+      - name: Check fixed workspace transcript isolation
+        run: python3 scripts/check_workspace_isolation.py
+
+  script-tests:
+    name: Repository script tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Repository and benchmark tests
+        run: |
+          set -euo pipefail
+          for suite in scripts/tests bench; do
+            python3 -m unittest discover -s "$suite" 2>&1 | tee "$RUNNER_TEMP/unittest.log"
+            grep -Eq '^Ran [1-9][0-9]* tests? in ' "$RUNNER_TEMP/unittest.log"
+          done
+      - name: Serial normal dependency graph script is executable and well-formed
+        run: |
+          test -x scripts/check_serial_deps.sh
+          bash -n scripts/check_serial_deps.sh
+      - name: Verifier and feature-graph shell scripts are executable and well-formed
+        run: |
+          test -x scripts/check-crate-deps.sh
+          bash -n scripts/check-crate-deps.sh
+          test -x scripts/check_verifier_deps.sh
+          bash -n scripts/check_verifier_deps.sh
+          test -x scripts/check_verifier_consumer.sh
+          bash -n scripts/check_verifier_consumer.sh
+          test -x scripts/check_set_feature_graph.sh
+          bash -n scripts/check_set_feature_graph.sh
+          test -x scripts/mldsa_set_builds.sh
+          bash -n scripts/mldsa_set_builds.sh

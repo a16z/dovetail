@@ -1,0 +1,107 @@
+{
+  "aerie_evaluation": "adjacent-cell multilinear folding, one LSB coordinate per round",
+  "aerie_exporter_commit": "ed610e64a578cf56c06b549749590016f41b217b",
+  "comparison": "exact decoded comparison of every field, plus byte equality; hashes are provenance only",
+  "context_hex": "",
+  "dense28_source_commit": "72f823cd55e75d955537c06021bec871505e4eb9",
+  "differences": [],
+  "evidence_files": {
+    "crates/mldsa-lane/src/batch.rs": "24e82ebf1550b40f482daf6bb293c38016b4d48aff26acc2b2318f87b05af743",
+    "crates/mldsa/src/descriptor.rs": "88d8478e27313b1840018c5fa1474993c686c441478f98c52feac9fd0a2855bd",
+    "crates/mldsa/src/relation.rs": "e2914d653201af8ee51ba509f53ad9fa422b293f427cce27732e4628192c8bcb",
+    "crates/mldsa/src/scheme.rs": "31ae614240562932fee332dd5046f48875609e9eaa683e8794b691306af939bc",
+    "source-manifest.json": "cf6909f48d1b44bd08ce0d1e7c6cd0b0b9ef4da6f521bb22f294fb9ba00568ff"
+  },
+  "expected_claim_count": 45,
+  "export_origin": "Produced once by an external harness that is not part of this repository.",
+  "exporter_sha256": "00a94663e9101e6db867c49eee55c50d1e5f193c0747d7d508a2c2ba8018eff7",
+  "fixture_bytes": 684916,
+  "fixture_sha256": "300ade0ab3b8f30aa372e5eb94e179716b892408019bd8c3a6c49c8f623ec322",
+  "fixture_version": 1,
+  "harness_overlay": {
+    "Cargo.lock": {
+      "after": "60f52b782e0d4af5af51c0ce7d43c02538caa411fed4f9fc293a1c1372058e47",
+      "before": "e8ee78526122e56159b0bc3f74ed77eecafc01efce024f4e5fb7665bff25a281"
+    },
+    "Cargo.toml": {
+      "after": "14d6bd9a5b5bea9b5b9860c9f429ad074e270cd2aaf4f5a7829e568ce2906644",
+      "before": "aa33ac1ec60507bba34076193f0899dc99744fd8a11f5d2e3963036fdd27504b"
+    },
+    "crates/mldsa-lane/examples/s0_fixture.rs": {
+      "after": "00a94663e9101e6db867c49eee55c50d1e5f193c0747d7d508a2c2ba8018eff7",
+      "before": null
+    }
+  },
+  "harness_overlay_sha256": "51dcdf714559e2f084e10ff5ed70093f5aa8fa08341322c99e79e88cc72d4c7d",
+  "hash_encoding": "SHA-256 of UTF-8 JSON with sorted keys, compact separators, one final LF; file contents individually SHA-256 hashed",
+  "key_count": 1,
+  "labinius_upstream_revision": "c6518173e54edf5545ce9ed5f1ad647e5e0ad1ca",
+  "layout": "row-major, module-major, coefficient-major; LSB point order; four live modules, no padding",
+  "materialization_stage": "akita_labinius_dense",
+  "materialized_tree_sha256": "13dfa21fe15d592c1b615d5e75b2ccc3fa3b126147d9c5f561ce169effa14179",
+  "native_fixture_sha256": "300ade0ab3b8f30aa372e5eb94e179716b892408019bd8c3a6c49c8f623ec322",
+  "ordered_tables": [
+    "z",
+    "r0",
+    "r1",
+    "e",
+    "s",
+    "u",
+    "v_lo",
+    "v_hi",
+    "hints"
+  ],
+  "parameter_set": "ML-DSA-44",
+  "pins_preserved": true,
+  "points": [
+    "all-zero",
+    "all-one",
+    "alternating Boolean",
+    "all-1/3 (singular equality against all-2)",
+    "explicit deterministic xorshift non-Boolean"
+  ],
+  "public_columns": [
+    "A",
+    "t1_shifted",
+    "c",
+    "w1_prime"
+  ],
+  "receipt_version": 1,
+  "representation_notes": [
+    "Research PolyVec fields are serialized in the same coefficient order as Aerie coefficient arrays; no coefficient normalization.",
+    "Research calls the hint table h; fixture uses hints. This is a name mapping only.",
+    "Research main tables split v using Euclidean base 32768; the full canonical witness v is also compared.",
+    "w_approx is compared as a witness column, not a main committed table; research reconstructs it virtually from r0/r1/e.",
+    "No sampler_a/sampler_b columns in this S0 base-table fixture; sampler derivation is S6 work."
+  ],
+  "research_build": "release dependencies; full mldsa-lane at opt-level=0, codegen-units=256; two build jobs",
+  "research_evaluation": "independent direct sum over Boolean indices of signed table value times product of equality weights",
+  "research_lock_sha256": "60f52b782e0d4af5af51c0ce7d43c02538caa411fed4f9fc293a1c1372058e47",
+  "research_overlay_file_count": 90,
+  "research_overlay_sha256": "db1a80548613a130de261ad97e8fa59aa43c961c3a9f4a59a1765d17836086b3",
+  "research_tree_id": "b3c5c1dd0e7ab484468a2831cb75436f1076a168",
+  "research_tree_id_meaning": "base research archive revision; materialized_tree_sha256 identifies the actual overlaid source",
+  "research_tree_tag": "research-snapshot-0d526c83",
+  "research_tree_tag_revision": "0d526c83",
+  "rows": 4,
+  "runner_sha256": "2f16e998abd6224080e42aa38016736e61926f0ffc7899fe56fb67e036a8349f",
+  "rustc": "rustc 1.95.0 (59807616e 2026-04-14)",
+  "source_revisions": {
+    "aerie": "224db1154245f9e593390d816cef6f9e2c506d66",
+    "akita": "4e7b8545a92ee8e01c03b91415ac10c2610b924e",
+    "jolt": "72dc6451628d8b1dd794147a1f1cc40be0d77963",
+    "research": "b3c5c1dd0e7ab484468a2831cb75436f1076a168"
+  },
+  "source_unchanged_after_run": true,
+  "witness_columns": [
+    "z",
+    "w_approx",
+    "hints",
+    "v",
+    "r0",
+    "r1",
+    "e",
+    "s",
+    "u"
+  ]
+}

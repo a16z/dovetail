@@ -1,0 +1,1874 @@
+{
+  "base_catalog": "artifacts/schedules/fp128_dense_recursive.aks",
+  "base_row": 2,
+  "challenge_hook": "proof_optimized::fp128::Dense::ring_challenge_config",
+  "constructor": "ValidatedScheduleCatalog::try_new_native_root",
+  "family_name": "fp128_dense_recursive",
+  "native_transition": {
+    "log_digit_bound": 3,
+    "physical_cells": 15583168,
+    "setup_prefix_natural_cells": 1048576
+  },
+  "ordinary_rows": [],
+  "policy": {
+    "chal_ext_degree": 1,
+    "claim_ext_degree": 1,
+    "cost_model": "NoncePayloadAndSetupEnvelopeV2",
+    "decomposition": {
+      "log_basis": 3,
+      "log_commit_bound": 128,
+      "log_open_bound": null
+    },
+    "inner_basis_range": [
+      3,
+      16
+    ],
+    "min_offloaded_witness_contraction": 3,
+    "opening_basis_range": [
+      3,
+      6
+    ],
+    "recursive_setup_planning": true,
+    "recursive_setup_search_policy": "RootAndFirstChildV1",
+    "recursive_split_search_policy": "BoundedBalancedExtremesV1",
+    "ring_dimension_schedule": {
+      "num_search_levels": 2,
+      "potential_a_dimensions": [
+        64,
+        128,
+        256,
+        512,
+        1024
+      ],
+      "potential_b_dimensions": [
+        64,
+        128
+      ],
+      "potential_d_dimensions": [
+        64,
+        128
+      ],
+      "suffix_dimensions": [
+        64
+      ]
+    },
+    "selection_policy": "MinPaddedSetupEnvelopeThenFirstDirectThenExactProofAndWorkV6",
+    "selective_l2_response_model": "TypedProtocolMomentsV1",
+    "setup_field_budget": null,
+    "sis_l2_table_digest": [
+      3,
+      126,
+      213,
+      33,
+      226,
+      114,
+      138,
+      57,
+      100,
+      253,
+      97,
+      64,
+      69,
+      227,
+      25,
+      210,
+      137,
+      60,
+      200,
+      228,
+      88,
+      30,
+      32,
+      202,
+      178,
+      122,
+      87,
+      237,
+      236,
+      245,
+      206,
+      222
+    ],
+    "sis_modulus_profile": "Q128Offset6A23801F",
+    "sis_security_policy": "Quantum169BitADPS16",
+    "sis_table_digest": [
+      229,
+      166,
+      191,
+      135,
+      11,
+      146,
+      9,
+      169,
+      197,
+      16,
+      162,
+      81,
+      12,
+      203,
+      117,
+      110,
+      229,
+      71,
+      157,
+      129,
+      30,
+      58,
+      169,
+      235,
+      53,
+      90,
+      205,
+      66,
+      233,
+      7,
+      71,
+      121
+    ],
+    "witness_chunk": {
+      "num_activated_levels": 0,
+      "num_chunks": 1
+    }
+  },
+  "policy_recipe": "policy_of::<RecursiveCommitmentConfig<proof_optimized::fp128::Dense>>(ChunkedWitnessCfg::default_non_chunked())",
+  "profiles": {
+    "final_group": {
+      "blocks": {
+        "live_blocks": 128,
+        "live_ring_elements_per_claim": 16384,
+        "positions_per_block": 128
+      },
+      "group": {
+        "num_polynomials": 1,
+        "num_vars": 24
+      },
+      "inner": {
+        "digits": {
+          "log_basis": 16,
+          "num_digits": 8
+        },
+        "matrix": {
+          "input_width": 1024,
+          "output_rank": 1,
+          "security_route": {
+            "Linf": {
+              "coeff_linf_bound": 27380416308,
+              "modulus_profile": "Q128Offset6A23801F",
+              "policy": "Quantum169BitADPS16",
+              "ring_dimension": 1024,
+              "role": "Inner",
+              "table_digest": [
+                229,
+                166,
+                191,
+                135,
+                11,
+                146,
+                9,
+                169,
+                197,
+                16,
+                162,
+                81,
+                12,
+                203,
+                117,
+                110,
+                229,
+                71,
+                157,
+                129,
+                30,
+                58,
+                169,
+                235,
+                53,
+                90,
+                205,
+                66,
+                233,
+                7,
+                71,
+                121
+              ]
+            }
+          }
+        }
+      },
+      "outer": {
+        "digits": {
+          "log_basis": 3,
+          "num_digits": 43
+        },
+        "matrix": {
+          "input_width": 11008,
+          "output_rank": 1,
+          "role": null,
+          "sis_table_key": {
+            "coeff_linf_bound": 7,
+            "modulus_profile": "Q128Offset6A23801F",
+            "policy": "Quantum169BitADPS16",
+            "ring_dimension": 64,
+            "role": "Outer",
+            "table_digest": [
+              229,
+              166,
+              191,
+              135,
+              11,
+              146,
+              9,
+              169,
+              197,
+              16,
+              162,
+              81,
+              12,
+              203,
+              117,
+              110,
+              229,
+              71,
+              157,
+              129,
+              30,
+              58,
+              169,
+              235,
+              53,
+              90,
+              205,
+              66,
+              233,
+              7,
+              71,
+              121
+            ]
+          }
+        }
+      },
+      "outer_slice_count": 8,
+      "version": 4
+    },
+    "precommitteds": []
+  },
+  "schedule": {
+    "recursive_folds": [
+      {
+        "input_witness_len": 15583168,
+        "output_witness_len": 3439104,
+        "params": {
+          "groups": {
+            "entries": [
+              {
+                "opening": {
+                  "fold_challenge_config": {
+                    "count_pm1": 31,
+                    "count_pm2": 10
+                  },
+                  "log_basis_open": 4,
+                  "num_digits_fold": 1,
+                  "num_digits_open": 32,
+                  "opening_method": {
+                    "SubringCoefficientPacking": {
+                      "challenge_subring_dimension": 64
+                    }
+                  }
+                },
+                "profile": {
+                  "blocks": {
+                    "live_blocks": 64,
+                    "live_ring_elements_per_claim": 4096,
+                    "positions_per_block": 64
+                  },
+                  "group": {
+                    "num_polynomials": 1,
+                    "num_vars": 20
+                  },
+                  "inner": {
+                    "digits": {
+                      "log_basis": 8,
+                      "num_digits": 16
+                    },
+                    "matrix": {
+                      "input_width": 1024,
+                      "output_rank": 2,
+                      "security_route": {
+                        "Linf": {
+                          "coeff_linf_bound": 3060,
+                          "modulus_profile": "Q128Offset6A23801F",
+                          "policy": "Quantum169BitADPS16",
+                          "ring_dimension": 256,
+                          "role": "Inner",
+                          "table_digest": [
+                            229,
+                            166,
+                            191,
+                            135,
+                            11,
+                            146,
+                            9,
+                            169,
+                            197,
+                            16,
+                            162,
+                            81,
+                            12,
+                            203,
+                            117,
+                            110,
+                            229,
+                            71,
+                            157,
+                            129,
+                            30,
+                            58,
+                            169,
+                            235,
+                            53,
+                            90,
+                            205,
+                            66,
+                            233,
+                            7,
+                            71,
+                            121
+                          ]
+                        }
+                      }
+                    }
+                  },
+                  "outer": {
+                    "digits": {
+                      "log_basis": 4,
+                      "num_digits": 32
+                    },
+                    "matrix": {
+                      "input_width": 8192,
+                      "output_rank": 1,
+                      "role": null,
+                      "sis_table_key": {
+                        "coeff_linf_bound": 15,
+                        "modulus_profile": "Q128Offset6A23801F",
+                        "policy": "Quantum169BitADPS16",
+                        "ring_dimension": 64,
+                        "role": "Outer",
+                        "table_digest": [
+                          229,
+                          166,
+                          191,
+                          135,
+                          11,
+                          146,
+                          9,
+                          169,
+                          197,
+                          16,
+                          162,
+                          81,
+                          12,
+                          203,
+                          117,
+                          110,
+                          229,
+                          71,
+                          157,
+                          129,
+                          30,
+                          58,
+                          169,
+                          235,
+                          53,
+                          90,
+                          205,
+                          66,
+                          233,
+                          7,
+                          71,
+                          121
+                        ]
+                      }
+                    }
+                  },
+                  "outer_slice_count": 2,
+                  "version": 4
+                },
+                "setup_natural_len": 1048576
+              },
+              {
+                "opening": {
+                  "fold_challenge_config": {
+                    "count_pm1": 31,
+                    "count_pm2": 10
+                  },
+                  "log_basis_open": 4,
+                  "num_digits_fold": 3,
+                  "num_digits_open": 32,
+                  "opening_method": {
+                    "SubringCoefficientPacking": {
+                      "challenge_subring_dimension": 64
+                    }
+                  }
+                },
+                "profile": {
+                  "blocks": {
+                    "live_blocks": 60,
+                    "live_ring_elements_per_claim": 60872,
+                    "positions_per_block": 1024
+                  },
+                  "group": {
+                    "num_polynomials": 1,
+                    "num_vars": 24
+                  },
+                  "inner": {
+                    "digits": {
+                      "log_basis": 3,
+                      "num_digits": 1
+                    },
+                    "matrix": {
+                      "input_width": 1024,
+                      "output_rank": 2,
+                      "security_route": {
+                        "Linf": {
+                          "coeff_linf_bound": 835380,
+                          "modulus_profile": "Q128Offset6A23801F",
+                          "policy": "Quantum169BitADPS16",
+                          "ring_dimension": 256,
+                          "role": "Inner",
+                          "table_digest": [
+                            229,
+                            166,
+                            191,
+                            135,
+                            11,
+                            146,
+                            9,
+                            169,
+                            197,
+                            16,
+                            162,
+                            81,
+                            12,
+                            203,
+                            117,
+                            110,
+                            229,
+                            71,
+                            157,
+                            129,
+                            30,
+                            58,
+                            169,
+                            235,
+                            53,
+                            90,
+                            205,
+                            66,
+                            233,
+                            7,
+                            71,
+                            121
+                          ]
+                        }
+                      }
+                    }
+                  },
+                  "outer": {
+                    "digits": {
+                      "log_basis": 4,
+                      "num_digits": 32
+                    },
+                    "matrix": {
+                      "input_width": 7680,
+                      "output_rank": 1,
+                      "role": null,
+                      "sis_table_key": {
+                        "coeff_linf_bound": 15,
+                        "modulus_profile": "Q128Offset6A23801F",
+                        "policy": "Quantum169BitADPS16",
+                        "ring_dimension": 64,
+                        "role": "Outer",
+                        "table_digest": [
+                          229,
+                          166,
+                          191,
+                          135,
+                          11,
+                          146,
+                          9,
+                          169,
+                          197,
+                          16,
+                          162,
+                          81,
+                          12,
+                          203,
+                          117,
+                          110,
+                          229,
+                          71,
+                          157,
+                          129,
+                          30,
+                          58,
+                          169,
+                          235,
+                          53,
+                          90,
+                          205,
+                          66,
+                          233,
+                          7,
+                          71,
+                          121
+                        ]
+                      }
+                    }
+                  },
+                  "outer_slice_count": 2,
+                  "version": 4
+                },
+                "setup_natural_len": null
+              }
+            ]
+          },
+          "open_matrix": {
+            "input_width": 3968,
+            "output_rank": 1,
+            "role": null,
+            "sis_table_key": {
+              "coeff_linf_bound": 15,
+              "modulus_profile": "Q128Offset6A23801F",
+              "policy": "Quantum169BitADPS16",
+              "ring_dimension": 64,
+              "role": "Open",
+              "table_digest": [
+                229,
+                166,
+                191,
+                135,
+                11,
+                146,
+                9,
+                169,
+                197,
+                16,
+                162,
+                81,
+                12,
+                203,
+                117,
+                110,
+                229,
+                71,
+                157,
+                129,
+                30,
+                58,
+                169,
+                235,
+                53,
+                90,
+                205,
+                66,
+                233,
+                7,
+                71,
+                121
+              ]
+            }
+          },
+          "payload_mode": "Compressed",
+          "ring_relation_mode": "QuotientLift",
+          "source_encoding": "CanonicalCoefficientTable",
+          "witness_chunk": {
+            "num_activated_levels": 0,
+            "num_chunks": 1
+          }
+        }
+      },
+      {
+        "input_witness_len": 3439104,
+        "output_witness_len": 804864,
+        "params": {
+          "groups": {
+            "entries": [
+              {
+                "opening": {
+                  "fold_challenge_config": {
+                    "count_pm1": 31,
+                    "count_pm2": 10
+                  },
+                  "log_basis_open": 4,
+                  "num_digits_fold": 3,
+                  "num_digits_open": 32,
+                  "opening_method": "EvaluationTrace"
+                },
+                "profile": {
+                  "blocks": {
+                    "live_blocks": 27,
+                    "live_ring_elements_per_claim": 53736,
+                    "positions_per_block": 2048
+                  },
+                  "group": {
+                    "num_polynomials": 1,
+                    "num_vars": 22
+                  },
+                  "inner": {
+                    "digits": {
+                      "log_basis": 4,
+                      "num_digits": 1
+                    },
+                    "matrix": {
+                      "input_width": 2048,
+                      "output_rank": 6,
+                      "security_route": {
+                        "Linf": {
+                          "coeff_linf_bound": 835380,
+                          "modulus_profile": "Q128Offset6A23801F",
+                          "policy": "Quantum169BitADPS16",
+                          "ring_dimension": 64,
+                          "role": "Inner",
+                          "table_digest": [
+                            229,
+                            166,
+                            191,
+                            135,
+                            11,
+                            146,
+                            9,
+                            169,
+                            197,
+                            16,
+                            162,
+                            81,
+                            12,
+                            203,
+                            117,
+                            110,
+                            229,
+                            71,
+                            157,
+                            129,
+                            30,
+                            58,
+                            169,
+                            235,
+                            53,
+                            90,
+                            205,
+                            66,
+                            233,
+                            7,
+                            71,
+                            121
+                          ]
+                        }
+                      }
+                    }
+                  },
+                  "outer": {
+                    "digits": {
+                      "log_basis": 4,
+                      "num_digits": 32
+                    },
+                    "matrix": {
+                      "input_width": 5184,
+                      "output_rank": 1,
+                      "role": null,
+                      "sis_table_key": {
+                        "coeff_linf_bound": 15,
+                        "modulus_profile": "Q128Offset6A23801F",
+                        "policy": "Quantum169BitADPS16",
+                        "ring_dimension": 64,
+                        "role": "Outer",
+                        "table_digest": [
+                          229,
+                          166,
+                          191,
+                          135,
+                          11,
+                          146,
+                          9,
+                          169,
+                          197,
+                          16,
+                          162,
+                          81,
+                          12,
+                          203,
+                          117,
+                          110,
+                          229,
+                          71,
+                          157,
+                          129,
+                          30,
+                          58,
+                          169,
+                          235,
+                          53,
+                          90,
+                          205,
+                          66,
+                          233,
+                          7,
+                          71,
+                          121
+                        ]
+                      }
+                    }
+                  },
+                  "outer_slice_count": 1,
+                  "version": 4
+                },
+                "setup_natural_len": null
+              }
+            ]
+          },
+          "open_matrix": {
+            "input_width": 864,
+            "output_rank": 1,
+            "role": null,
+            "sis_table_key": {
+              "coeff_linf_bound": 15,
+              "modulus_profile": "Q128Offset6A23801F",
+              "policy": "Quantum169BitADPS16",
+              "ring_dimension": 64,
+              "role": "Open",
+              "table_digest": [
+                229,
+                166,
+                191,
+                135,
+                11,
+                146,
+                9,
+                169,
+                197,
+                16,
+                162,
+                81,
+                12,
+                203,
+                117,
+                110,
+                229,
+                71,
+                157,
+                129,
+                30,
+                58,
+                169,
+                235,
+                53,
+                90,
+                205,
+                66,
+                233,
+                7,
+                71,
+                121
+              ]
+            }
+          },
+          "payload_mode": "Compressed",
+          "ring_relation_mode": "ReducedEvaluation",
+          "source_encoding": "CanonicalCoefficientTable",
+          "witness_chunk": {
+            "num_activated_levels": 0,
+            "num_chunks": 1
+          }
+        }
+      },
+      {
+        "input_witness_len": 804864,
+        "output_witness_len": 380928,
+        "params": {
+          "groups": {
+            "entries": [
+              {
+                "opening": {
+                  "fold_challenge_config": {
+                    "count_pm1": 31,
+                    "count_pm2": 10
+                  },
+                  "log_basis_open": 4,
+                  "num_digits_fold": 3,
+                  "num_digits_open": 32,
+                  "opening_method": "EvaluationTrace"
+                },
+                "profile": {
+                  "blocks": {
+                    "live_blocks": 13,
+                    "live_ring_elements_per_claim": 12576,
+                    "positions_per_block": 1024
+                  },
+                  "group": {
+                    "num_polynomials": 1,
+                    "num_vars": 20
+                  },
+                  "inner": {
+                    "digits": {
+                      "log_basis": 4,
+                      "num_digits": 1
+                    },
+                    "matrix": {
+                      "input_width": 1024,
+                      "output_rank": 5,
+                      "security_route": {
+                        "Linf": {
+                          "coeff_linf_bound": 835380,
+                          "modulus_profile": "Q128Offset6A23801F",
+                          "policy": "Quantum169BitADPS16",
+                          "ring_dimension": 64,
+                          "role": "Inner",
+                          "table_digest": [
+                            229,
+                            166,
+                            191,
+                            135,
+                            11,
+                            146,
+                            9,
+                            169,
+                            197,
+                            16,
+                            162,
+                            81,
+                            12,
+                            203,
+                            117,
+                            110,
+                            229,
+                            71,
+                            157,
+                            129,
+                            30,
+                            58,
+                            169,
+                            235,
+                            53,
+                            90,
+                            205,
+                            66,
+                            233,
+                            7,
+                            71,
+                            121
+                          ]
+                        }
+                      }
+                    }
+                  },
+                  "outer": {
+                    "digits": {
+                      "log_basis": 4,
+                      "num_digits": 32
+                    },
+                    "matrix": {
+                      "input_width": 2080,
+                      "output_rank": 1,
+                      "role": null,
+                      "sis_table_key": {
+                        "coeff_linf_bound": 15,
+                        "modulus_profile": "Q128Offset6A23801F",
+                        "policy": "Quantum169BitADPS16",
+                        "ring_dimension": 64,
+                        "role": "Outer",
+                        "table_digest": [
+                          229,
+                          166,
+                          191,
+                          135,
+                          11,
+                          146,
+                          9,
+                          169,
+                          197,
+                          16,
+                          162,
+                          81,
+                          12,
+                          203,
+                          117,
+                          110,
+                          229,
+                          71,
+                          157,
+                          129,
+                          30,
+                          58,
+                          169,
+                          235,
+                          53,
+                          90,
+                          205,
+                          66,
+                          233,
+                          7,
+                          71,
+                          121
+                        ]
+                      }
+                    }
+                  },
+                  "outer_slice_count": 1,
+                  "version": 4
+                },
+                "setup_natural_len": null
+              }
+            ]
+          },
+          "open_matrix": {
+            "input_width": 416,
+            "output_rank": 1,
+            "role": null,
+            "sis_table_key": {
+              "coeff_linf_bound": 15,
+              "modulus_profile": "Q128Offset6A23801F",
+              "policy": "Quantum169BitADPS16",
+              "ring_dimension": 64,
+              "role": "Open",
+              "table_digest": [
+                229,
+                166,
+                191,
+                135,
+                11,
+                146,
+                9,
+                169,
+                197,
+                16,
+                162,
+                81,
+                12,
+                203,
+                117,
+                110,
+                229,
+                71,
+                157,
+                129,
+                30,
+                58,
+                169,
+                235,
+                53,
+                90,
+                205,
+                66,
+                233,
+                7,
+                71,
+                121
+              ]
+            }
+          },
+          "payload_mode": "Compressed",
+          "ring_relation_mode": "ReducedEvaluation",
+          "source_encoding": "CanonicalCoefficientTable",
+          "witness_chunk": {
+            "num_activated_levels": 0,
+            "num_chunks": 1
+          }
+        }
+      },
+      {
+        "input_witness_len": 380928,
+        "output_witness_len": 221184,
+        "params": {
+          "groups": {
+            "entries": [
+              {
+                "opening": {
+                  "fold_challenge_config": {
+                    "count_pm1": 31,
+                    "count_pm2": 11
+                  },
+                  "log_basis_open": 4,
+                  "num_digits_fold": 3,
+                  "num_digits_open": 32,
+                  "opening_method": "EvaluationTrace"
+                },
+                "profile": {
+                  "blocks": {
+                    "live_blocks": 12,
+                    "live_ring_elements_per_claim": 5952,
+                    "positions_per_block": 512
+                  },
+                  "group": {
+                    "num_polynomials": 1,
+                    "num_vars": 19
+                  },
+                  "inner": {
+                    "digits": {
+                      "log_basis": 4,
+                      "num_digits": 1
+                    },
+                    "matrix": {
+                      "input_width": 512,
+                      "output_rank": 4,
+                      "security_route": {
+                        "L2": {
+                          "norm_proof_shape": {
+                            "Direct": {
+                              "physical_response_len": 32768
+                            }
+                          },
+                          "response_l2_sq_cap": 522816591,
+                          "table_key": {
+                            "collision_l2_sq": 17592186044416,
+                            "modulus_profile": "Q128Offset6A23801F",
+                            "policy": "Quantum169BitADPS16",
+                            "ring_dimension": 64,
+                            "table_digest": [
+                              3,
+                              126,
+                              213,
+                              33,
+                              226,
+                              114,
+                              138,
+                              57,
+                              100,
+                              253,
+                              97,
+                              64,
+                              69,
+                              227,
+                              25,
+                              210,
+                              137,
+                              60,
+                              200,
+                              228,
+                              88,
+                              30,
+                              32,
+                              202,
+                              178,
+                              122,
+                              87,
+                              237,
+                              236,
+                              245,
+                              206,
+                              222
+                            ]
+                          }
+                        }
+                      }
+                    }
+                  },
+                  "outer": {
+                    "digits": {
+                      "log_basis": 4,
+                      "num_digits": 32
+                    },
+                    "matrix": {
+                      "input_width": 1536,
+                      "output_rank": 1,
+                      "role": null,
+                      "sis_table_key": {
+                        "coeff_linf_bound": 15,
+                        "modulus_profile": "Q128Offset6A23801F",
+                        "policy": "Quantum169BitADPS16",
+                        "ring_dimension": 64,
+                        "role": "Outer",
+                        "table_digest": [
+                          229,
+                          166,
+                          191,
+                          135,
+                          11,
+                          146,
+                          9,
+                          169,
+                          197,
+                          16,
+                          162,
+                          81,
+                          12,
+                          203,
+                          117,
+                          110,
+                          229,
+                          71,
+                          157,
+                          129,
+                          30,
+                          58,
+                          169,
+                          235,
+                          53,
+                          90,
+                          205,
+                          66,
+                          233,
+                          7,
+                          71,
+                          121
+                        ]
+                      }
+                    }
+                  },
+                  "outer_slice_count": 1,
+                  "version": 4
+                },
+                "setup_natural_len": null
+              }
+            ]
+          },
+          "open_matrix": {
+            "input_width": 384,
+            "output_rank": 1,
+            "role": null,
+            "sis_table_key": {
+              "coeff_linf_bound": 15,
+              "modulus_profile": "Q128Offset6A23801F",
+              "policy": "Quantum169BitADPS16",
+              "ring_dimension": 64,
+              "role": "Open",
+              "table_digest": [
+                229,
+                166,
+                191,
+                135,
+                11,
+                146,
+                9,
+                169,
+                197,
+                16,
+                162,
+                81,
+                12,
+                203,
+                117,
+                110,
+                229,
+                71,
+                157,
+                129,
+                30,
+                58,
+                169,
+                235,
+                53,
+                90,
+                205,
+                66,
+                233,
+                7,
+                71,
+                121
+              ]
+            }
+          },
+          "payload_mode": "Raw",
+          "ring_relation_mode": "ReducedEvaluation",
+          "source_encoding": "CanonicalCoefficientTable",
+          "witness_chunk": {
+            "num_activated_levels": 0,
+            "num_chunks": 1
+          }
+        }
+      },
+      {
+        "input_witness_len": 221184,
+        "output_witness_len": 123776,
+        "params": {
+          "groups": {
+            "entries": [
+              {
+                "opening": {
+                  "fold_challenge_config": {
+                    "count_pm1": 31,
+                    "count_pm2": 11
+                  },
+                  "log_basis_open": 5,
+                  "num_digits_fold": 2,
+                  "num_digits_open": 26,
+                  "opening_method": "EvaluationTrace"
+                },
+                "profile": {
+                  "blocks": {
+                    "live_blocks": 7,
+                    "live_ring_elements_per_claim": 3456,
+                    "positions_per_block": 512
+                  },
+                  "group": {
+                    "num_polynomials": 1,
+                    "num_vars": 18
+                  },
+                  "inner": {
+                    "digits": {
+                      "log_basis": 4,
+                      "num_digits": 1
+                    },
+                    "matrix": {
+                      "input_width": 512,
+                      "output_rank": 4,
+                      "security_route": {
+                        "L2": {
+                          "norm_proof_shape": {
+                            "Direct": {
+                              "physical_response_len": 32768
+                            }
+                          },
+                          "response_l2_sq_cap": 323880173,
+                          "table_key": {
+                            "collision_l2_sq": 8796093022208,
+                            "modulus_profile": "Q128Offset6A23801F",
+                            "policy": "Quantum169BitADPS16",
+                            "ring_dimension": 64,
+                            "table_digest": [
+                              3,
+                              126,
+                              213,
+                              33,
+                              226,
+                              114,
+                              138,
+                              57,
+                              100,
+                              253,
+                              97,
+                              64,
+                              69,
+                              227,
+                              25,
+                              210,
+                              137,
+                              60,
+                              200,
+                              228,
+                              88,
+                              30,
+                              32,
+                              202,
+                              178,
+                              122,
+                              87,
+                              237,
+                              236,
+                              245,
+                              206,
+                              222
+                            ]
+                          }
+                        }
+                      }
+                    }
+                  },
+                  "outer": {
+                    "digits": {
+                      "log_basis": 5,
+                      "num_digits": 26
+                    },
+                    "matrix": {
+                      "input_width": 728,
+                      "output_rank": 1,
+                      "role": null,
+                      "sis_table_key": {
+                        "coeff_linf_bound": 31,
+                        "modulus_profile": "Q128Offset6A23801F",
+                        "policy": "Quantum169BitADPS16",
+                        "ring_dimension": 64,
+                        "role": "Outer",
+                        "table_digest": [
+                          229,
+                          166,
+                          191,
+                          135,
+                          11,
+                          146,
+                          9,
+                          169,
+                          197,
+                          16,
+                          162,
+                          81,
+                          12,
+                          203,
+                          117,
+                          110,
+                          229,
+                          71,
+                          157,
+                          129,
+                          30,
+                          58,
+                          169,
+                          235,
+                          53,
+                          90,
+                          205,
+                          66,
+                          233,
+                          7,
+                          71,
+                          121
+                        ]
+                      }
+                    }
+                  },
+                  "outer_slice_count": 1,
+                  "version": 4
+                },
+                "setup_natural_len": null
+              }
+            ]
+          },
+          "open_matrix": {
+            "input_width": 182,
+            "output_rank": 1,
+            "role": null,
+            "sis_table_key": {
+              "coeff_linf_bound": 31,
+              "modulus_profile": "Q128Offset6A23801F",
+              "policy": "Quantum169BitADPS16",
+              "ring_dimension": 64,
+              "role": "Open",
+              "table_digest": [
+                229,
+                166,
+                191,
+                135,
+                11,
+                146,
+                9,
+                169,
+                197,
+                16,
+                162,
+                81,
+                12,
+                203,
+                117,
+                110,
+                229,
+                71,
+                157,
+                129,
+                30,
+                58,
+                169,
+                235,
+                53,
+                90,
+                205,
+                66,
+                233,
+                7,
+                71,
+                121
+              ]
+            }
+          },
+          "payload_mode": "Raw",
+          "ring_relation_mode": "ReducedEvaluation",
+          "source_encoding": "CanonicalCoefficientTable",
+          "witness_chunk": {
+            "num_activated_levels": 0,
+            "num_chunks": 1
+          }
+        }
+      },
+      {
+        "input_witness_len": 123776,
+        "output_witness_len": 93696,
+        "params": {
+          "groups": {
+            "entries": [
+              {
+                "opening": {
+                  "fold_challenge_config": {
+                    "count_pm1": 31,
+                    "count_pm2": 11
+                  },
+                  "log_basis_open": 6,
+                  "num_digits_fold": 2,
+                  "num_digits_open": 22,
+                  "opening_method": "EvaluationTrace"
+                },
+                "profile": {
+                  "blocks": {
+                    "live_blocks": 4,
+                    "live_ring_elements_per_claim": 1934,
+                    "positions_per_block": 512
+                  },
+                  "group": {
+                    "num_polynomials": 1,
+                    "num_vars": 17
+                  },
+                  "inner": {
+                    "digits": {
+                      "log_basis": 5,
+                      "num_digits": 1
+                    },
+                    "matrix": {
+                      "input_width": 512,
+                      "output_rank": 4,
+                      "security_route": {
+                        "L2": {
+                          "norm_proof_shape": {
+                            "Direct": {
+                              "physical_response_len": 32768
+                            }
+                          },
+                          "response_l2_sq_cap": 629586708,
+                          "table_key": {
+                            "collision_l2_sq": 17592186044416,
+                            "modulus_profile": "Q128Offset6A23801F",
+                            "policy": "Quantum169BitADPS16",
+                            "ring_dimension": 64,
+                            "table_digest": [
+                              3,
+                              126,
+                              213,
+                              33,
+                              226,
+                              114,
+                              138,
+                              57,
+                              100,
+                              253,
+                              97,
+                              64,
+                              69,
+                              227,
+                              25,
+                              210,
+                              137,
+                              60,
+                              200,
+                              228,
+                              88,
+                              30,
+                              32,
+                              202,
+                              178,
+                              122,
+                              87,
+                              237,
+                              236,
+                              245,
+                              206,
+                              222
+                            ]
+                          }
+                        }
+                      }
+                    }
+                  },
+                  "outer": {
+                    "digits": {
+                      "log_basis": 6,
+                      "num_digits": 22
+                    },
+                    "matrix": {
+                      "input_width": 352,
+                      "output_rank": 1,
+                      "role": null,
+                      "sis_table_key": {
+                        "coeff_linf_bound": 63,
+                        "modulus_profile": "Q128Offset6A23801F",
+                        "policy": "Quantum169BitADPS16",
+                        "ring_dimension": 64,
+                        "role": "Outer",
+                        "table_digest": [
+                          229,
+                          166,
+                          191,
+                          135,
+                          11,
+                          146,
+                          9,
+                          169,
+                          197,
+                          16,
+                          162,
+                          81,
+                          12,
+                          203,
+                          117,
+                          110,
+                          229,
+                          71,
+                          157,
+                          129,
+                          30,
+                          58,
+                          169,
+                          235,
+                          53,
+                          90,
+                          205,
+                          66,
+                          233,
+                          7,
+                          71,
+                          121
+                        ]
+                      }
+                    }
+                  },
+                  "outer_slice_count": 1,
+                  "version": 4
+                },
+                "setup_natural_len": null
+              }
+            ]
+          },
+          "open_matrix": {
+            "input_width": 88,
+            "output_rank": 1,
+            "role": null,
+            "sis_table_key": {
+              "coeff_linf_bound": 63,
+              "modulus_profile": "Q128Offset6A23801F",
+              "policy": "Quantum169BitADPS16",
+              "ring_dimension": 64,
+              "role": "Open",
+              "table_digest": [
+                229,
+                166,
+                191,
+                135,
+                11,
+                146,
+                9,
+                169,
+                197,
+                16,
+                162,
+                81,
+                12,
+                203,
+                117,
+                110,
+                229,
+                71,
+                157,
+                129,
+                30,
+                58,
+                169,
+                235,
+                53,
+                90,
+                205,
+                66,
+                233,
+                7,
+                71,
+                121
+              ]
+            }
+          },
+          "payload_mode": "Raw",
+          "ring_relation_mode": "ReducedEvaluation",
+          "source_encoding": "CanonicalCoefficientTable",
+          "witness_chunk": {
+            "num_activated_levels": 0,
+            "num_chunks": 1
+          }
+        }
+      }
+    ],
+    "root": {
+      "input_witness_len": 16777216,
+      "output_witness_len": 15583168,
+      "params": {
+        "groups": {
+          "entries": [
+            {
+              "opening": {
+                "fold_challenge_config": {
+                  "count_pm1": 31,
+                  "count_pm2": 10
+                },
+                "log_basis_open": 3,
+                "num_digits_fold": 9,
+                "num_digits_open": 43,
+                "opening_method": {
+                  "SubringCoefficientPacking": {
+                    "challenge_subring_dimension": 64
+                  }
+                }
+              },
+              "profile": {
+                "blocks": {
+                  "live_blocks": 128,
+                  "live_ring_elements_per_claim": 16384,
+                  "positions_per_block": 128
+                },
+                "group": {
+                  "num_polynomials": 1,
+                  "num_vars": 24
+                },
+                "inner": {
+                  "digits": {
+                    "log_basis": 16,
+                    "num_digits": 8
+                  },
+                  "matrix": {
+                    "input_width": 1024,
+                    "output_rank": 1,
+                    "security_route": {
+                      "Linf": {
+                        "coeff_linf_bound": 27380416308,
+                        "modulus_profile": "Q128Offset6A23801F",
+                        "policy": "Quantum169BitADPS16",
+                        "ring_dimension": 1024,
+                        "role": "Inner",
+                        "table_digest": [
+                          229,
+                          166,
+                          191,
+                          135,
+                          11,
+                          146,
+                          9,
+                          169,
+                          197,
+                          16,
+                          162,
+                          81,
+                          12,
+                          203,
+                          117,
+                          110,
+                          229,
+                          71,
+                          157,
+                          129,
+                          30,
+                          58,
+                          169,
+                          235,
+                          53,
+                          90,
+                          205,
+                          66,
+                          233,
+                          7,
+                          71,
+                          121
+                        ]
+                      }
+                    }
+                  }
+                },
+                "outer": {
+                  "digits": {
+                    "log_basis": 3,
+                    "num_digits": 43
+                  },
+                  "matrix": {
+                    "input_width": 11008,
+                    "output_rank": 1,
+                    "role": null,
+                    "sis_table_key": {
+                      "coeff_linf_bound": 7,
+                      "modulus_profile": "Q128Offset6A23801F",
+                      "policy": "Quantum169BitADPS16",
+                      "ring_dimension": 64,
+                      "role": "Outer",
+                      "table_digest": [
+                        229,
+                        166,
+                        191,
+                        135,
+                        11,
+                        146,
+                        9,
+                        169,
+                        197,
+                        16,
+                        162,
+                        81,
+                        12,
+                        203,
+                        117,
+                        110,
+                        229,
+                        71,
+                        157,
+                        129,
+                        30,
+                        58,
+                        169,
+                        235,
+                        53,
+                        90,
+                        205,
+                        66,
+                        233,
+                        7,
+                        71,
+                        121
+                      ]
+                    }
+                  }
+                },
+                "outer_slice_count": 8,
+                "version": 4
+              },
+              "setup_natural_len": null
+            }
+          ]
+        },
+        "open_matrix": {
+          "input_width": 5504,
+          "output_rank": 1,
+          "role": null,
+          "sis_table_key": {
+            "coeff_linf_bound": 7,
+            "modulus_profile": "Q128Offset6A23801F",
+            "policy": "Quantum169BitADPS16",
+            "ring_dimension": 64,
+            "role": "Open",
+            "table_digest": [
+              229,
+              166,
+              191,
+              135,
+              11,
+              146,
+              9,
+              169,
+              197,
+              16,
+              162,
+              81,
+              12,
+              203,
+              117,
+              110,
+              229,
+              71,
+              157,
+              129,
+              30,
+              58,
+              169,
+              235,
+              53,
+              90,
+              205,
+              66,
+              233,
+              7,
+              71,
+              121
+            ]
+          }
+        },
+        "payload_mode": "Compressed",
+        "ring_relation_mode": "QuotientLift",
+        "source_encoding": "CanonicalCoefficientTable",
+        "witness_chunk": {
+          "num_activated_levels": 0,
+          "num_chunks": 1
+        }
+      }
+    },
+    "terminal": {
+      "blocks": {
+        "live_blocks": 6,
+        "live_ring_elements_per_claim": 1464,
+        "positions_per_block": 256
+      },
+      "fold": {
+        "log_basis": 6,
+        "num_digits": 2
+      },
+      "fold_challenge_config": {
+        "count_pm1": 31,
+        "count_pm2": 11
+      },
+      "inner": {
+        "digits": {
+          "log_basis": 6,
+          "num_digits": 1
+        },
+        "matrix": {
+          "input_width": 256,
+          "output_rank": 4,
+          "security_route": {
+            "L2": {
+              "norm_proof_shape": {
+                "Direct": {
+                  "physical_response_len": 16384
+                }
+              },
+              "response_l2_sq_cap": 1636925440,
+              "table_key": {
+                "collision_l2_sq": 35184372088832,
+                "modulus_profile": "Q128Offset6A23801F",
+                "policy": "Quantum169BitADPS16",
+                "ring_dimension": 64,
+                "table_digest": [
+                  3,
+                  126,
+                  213,
+                  33,
+                  226,
+                  114,
+                  138,
+                  57,
+                  100,
+                  253,
+                  97,
+                  64,
+                  69,
+                  227,
+                  25,
+                  210,
+                  137,
+                  60,
+                  200,
+                  228,
+                  88,
+                  30,
+                  32,
+                  202,
+                  178,
+                  122,
+                  87,
+                  237,
+                  236,
+                  245,
+                  206,
+                  222
+                ]
+              }
+            }
+          }
+        }
+      },
+      "input_witness_len": 93696,
+      "response_shape": {
+        "layout": {
+          "groups": [
+            {
+              "e_field_elems": 320,
+              "t_field_elems": 1280,
+              "z_coords": 16384,
+              "z_linf_cap": null,
+              "z_payload_bytes": 24576,
+              "z_rice_low_bits": 8
+            }
+          ],
+          "logical_num_elems": 17984,
+          "ring_dimension": 64
+        }
+      }
+    }
+  },
+  "status": "Desk source proof; Rust deliberately not executed"
+}

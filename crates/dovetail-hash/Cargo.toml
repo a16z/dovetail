@@ -1,0 +1,33 @@
+[package]
+workspace = "../.."
+name = "dovetail-hash"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+homepage.workspace = true
+publish.workspace = true
+description = "Binary SHAKE-256 relation for the ML-DSA dense source with eight claims for ML-DSA-44 and ML-DSA-65 and ten for ML-DSA-87."
+
+[features]
+default = []
+# Public query accumulation only; this does not enable witness or prover code.
+parallel-verifier = ["dep:rayon"]
+# The prover is always multithreaded: the permutation reduction's prover uses
+# Rayon unconditionally, so this crate has no separate `parallel` feature.
+prover = ["dep:dovetail-mldsa", "dep:rayon", "dovetail-keccak-gkr/prover"]
+# The deterministic challenge tape of the tests. Never a production transcript.
+test-hooks = ["dovetail-keccak-gkr/test-hooks"]
+
+[dependencies]
+dovetail-keccak-gkr = { workspace = true, default-features = false }
+dovetail-mldsa = { workspace = true, optional = true }
+rayon = { workspace = true, optional = true }
+
+[dev-dependencies]
+dovetail-mldsa = { workspace = true, features = ["signing"] }
+
+[lints]
+workspace = true

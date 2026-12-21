@@ -1,0 +1,1061 @@
+name: Build and Test
+
+on:
+  push:
+    branches: [main]
+    # Filter before concurrency so a docs-only merge cannot cancel a code run.
+    paths-ignore: ["*.md", "specs/**/*.md"]
+  pull_request:
+    branches: ["**"]
+  merge_group:
+    types: [checks_requested]
+  # The heavy refusal suites skip pull requests; run them nightly as well.
+  schedule:
+    - cron: "37 5 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  # The committed Cargo.lock resolves the akita stack to the git rev pinned
+  # in Cargo.toml; --locked everywhere keeps CI on exactly that graph. The
+  # toolchain comes from rust-toolchain.toml.
+  RUSTFLAGS: -D warnings
+  CARGO_TERM_COLOR: always
+  # Avoid per-crate ThinLTO on two-core runners. Keep the ci profile's
+  # optimized kernels, overflow checks and debug assertions for test seams.
+  CARGO_PROFILE_CI_LTO: "off"
+  CARGO_PROFILE_CI_OPT_LEVEL: 2
+  # Exercise both the shared reductions and the opening prover.
+  LANE_FEATURES: dovetail-tables/test-hooks,dovetail-tables/trace,dovetail-tables/parallel,dovetail-proof/trace,dovetail-proof/test-hooks,dovetail-proof/parallel,dovetail-proof-prover/test-hooks,dovetail-proof-prover/parallel,dovetail-proof-prover/trace
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'push' }}
+
+jobs:
+  changes:
+    name: Detect build and test inputs
+    runs-on: ubuntu-latest
+    outputs:
+      required: ${{ steps.paths.outputs.required }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: github.event_name == 'pull_request'
+        with:
+          fetch-depth: 0
+      - name: Check changed paths
+        id: paths
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT_NAME" != pull_request ]; then
+            echo "required=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # Root Markdown and Markdown under specs report the gate
+          # without build checks. Executable inputs and missing baselines
+          # require the full build and test checks.
+          if [ -z "$BASE_SHA" ] || [ "$BASE_SHA" = 0000000000000000000000000000000000000000 ] || \
+             ! git cat-file -e "$BASE_SHA^{commit}" || ! git cat-file -e "$HEAD_SHA^{commit}"; then
+            echo "required=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if ! git diff --no-renames --name-only "$BASE_SHA...$HEAD_SHA" > "$RUNNER_TEMP/rust-changed-paths"; then
+            echo "required=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          while IFS= read -r path; do
+            case "$path" in
+              specs/*.md) continue ;;
+              *.md)
+                if [[ "$path" != */* ]]; then
+                  continue
+                fi
+                ;;
+            esac
+            echo "required=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          done < "$RUNNER_TEMP/rust-changed-paths"
+          echo "required=false" >> "$GITHUB_OUTPUT"
+
+  fmt:
+    needs: changes
+    if: needs.changes.outputs.required == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: ${{ github.event_name == 'pull_request' && 25 || 45 }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions-rust-lang/setup-rust-toolchain@3f76200202540b8520e0c156f4476e06c333d410 # v2.0.2
+        with:
+          components: rustfmt
+          cache: false
+      - name: cargo fmt
+        run: |
+          cargo fmt --all --check
+          # Cargo fmt cannot follow module declarations inside macros.
+          rustfmt --edition 2021 --check \
+            crates/dovetail-hash/src/{query/tests,source/tests,testing/mldsa44,reduce/tests}.rs \
+            crates/dovetail-hash/src/relation/{replay_tests,tests/altered_sources,tests/wide_tests,obligation_tests/wide_tests}.rs
+
+  taplo:
+    needs: changes
+    if: needs.changes.outputs.required == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: ${{ github.event_name == 'pull_request' && 25 || 45 }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install taplo
+        uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
+        with:
+          tool: taplo-cli
+      - name: taplo fmt --check
+        run: taplo fmt --check
+
+  typos:
+    needs: changes
+    if: needs.changes.outputs.required == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: ${{ github.event_name == 'pull_request' && 25 || 45 }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # Allowlist in _typos.toml (MSIS, Thm, identifiers, ...).
+      - uses: crate-ci/typos@530a344fe896d73d3051f14d9985d10463c95fba # v1.53.0
+        with:
+          files: .
+
+  machete:
+    needs: changes
+    if: needs.changes.outputs.required == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: ${{ github.event_name == 'pull_request' && 25 || 45 }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # --with-metadata runs `cargo metadata`, which needs the pinned toolchain.
+      - uses: actions-rust-lang/setup-rust-toolchain@3f76200202540b8520e0c156f4476e06c333d410 # v2.0.2
+        with:
+          cache: false
+      - name: Install cargo-machete
+        uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
+        with:
+          tool: cargo-machete
+      - name: Unused dependencies (workspace)
+        shell: bash
+        run: |
+          set -euo pipefail
+          log=$(mktemp)
+          trap 'rm -f "$log"' EXIT
+          {
+            cargo metadata --locked --format-version 1 > /dev/null || exit "$?"
+            member_list=$(python3 -c 'import pathlib, tomllib; members = tomllib.loads(pathlib.Path("Cargo.toml").read_text())["workspace"]["members"]; assert isinstance(members, list) and members, "empty workspace member list"; assert all(isinstance(m, str) and m.strip() and "\n" not in m and "\r" not in m and (pathlib.Path(m) / "Cargo.toml").is_file() for m in members), "invalid workspace member"; print("\n".join(members))') || exit "$?"
+            test -n "$member_list" || exit 1
+            mapfile -t members <<< "$member_list" || exit "$?"
+            test "${#members[@]}" -gt 0 || exit 1
+            cargo machete --with-metadata "${members[@]}" || exit "$?"
+          } 2>&1 | tee "$log"
+          # Some per-manifest errors need not determine the tool's exit status.
+          python3 - "$log" <<'PY'
+          import pathlib, re, sys
+          output = pathlib.Path(sys.argv[1]).read_text()
+          errors = re.findall(r"^.*(?:error when handling|(?:can't|cannot|could not|failed|unable|error)[^\n]*workspace|workspace[^\n]*(?:error|failed|unable)).*$", output, re.IGNORECASE | re.MULTILINE)
+          if errors:
+              sys.exit("dependency scan incomplete:\n" + "\n".join(errors))
+          PY
+
+  clippy:
+    needs: changes
+    if: needs.changes.outputs.required == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: ${{ github.event_name == 'pull_request' && 25 || 45 }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions-rust-lang/setup-rust-toolchain@3f76200202540b8520e0c156f4476e06c333d410 # v2.0.2
+        with:
+          components: clippy
+          cache: false
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: clippy
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: cargo clippy (workspace, default features)
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - name: cargo clippy (workspace, no default features)
+        run: cargo clippy --workspace --all-targets --locked --no-default-features -- -D warnings
+      # The lane's empty default feature set also covers the standalone relation.
+      - name: Lint standalone verifier lane
+        run: cargo clippy -p dovetail-tables --all-targets --locked --no-default-features -- -D warnings
+      - name: Lint Keccak GKR library
+        run: cargo clippy --locked -p dovetail-keccak-gkr --all-targets --all-features -- -D warnings
+      # An explicit --target keeps RUSTFLAGS off build scripts and proc
+      # macros, which run on the runner and may lack AVX-512.
+      - name: Lint Keccak GKR AVX-512 kernels
+        env:
+          RUSTFLAGS: '-D warnings -C target-feature=+avx512f,+avx512bw,+avx512vbmi,+vpclmulqdq,+gfni,+pclmulqdq'
+        run: cargo clippy --locked --target x86_64-unknown-linux-gnu -p dovetail-keccak-gkr --all-targets --all-features -- -D warnings
+      - name: Lint ML-DSA components
+        run: |
+          set -euo pipefail
+          cargo clippy --locked --all-targets -p dovetail-tables -p dovetail-proof -p dovetail-proof-prover \
+            -p dovetail-protocol -p dovetail-prover -p dovetail-verifier -p dovetail -p dovetail-cli \
+            --features "$LANE_FEATURES,dovetail-cli/trace,dovetail/trace,dovetail/parallel,dovetail/test-hooks" -- -D warnings
+      - name: Lint native ML-DSA and protocol arithmetic with all features
+        run: cargo clippy -p dovetail-mldsa -p dovetail-mldsa-arith --all-targets --locked --all-features -- -D warnings
+
+  doc:
+    needs: changes
+    if: needs.changes.outputs.required == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: ${{ github.event_name == 'pull_request' && 25 || 45 }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions-rust-lang/setup-rust-toolchain@3f76200202540b8520e0c156f4476e06c333d410 # v2.0.2
+        with:
+          cache: false
+      # RUSTDOCFLAGS stays on the step: rust-cache hashes RUST* variables
+      # into its key, and the job-level setting would miss clippy's cache.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: clippy
+          save-if: false
+      - name: cargo doc (workspace, no deps)
+        env:
+          RUSTDOCFLAGS: -D warnings
+        run: cargo doc --workspace --no-deps --locked
+
+  serial-build:
+    needs: changes
+    if: needs.changes.outputs.required == 'true'
+    name: Serial no-default-features build check
+    runs-on: ubuntu-latest
+    timeout-minutes: ${{ github.event_name == 'pull_request' && 25 || 45 }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions-rust-lang/setup-rust-toolchain@3f76200202540b8520e0c156f4476e06c333d410 # v2.0.2
+        with:
+          cache: false
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: serial-build
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Serial normal dependency graph hygiene
+        run: scripts/check_serial_deps.sh
+      - name: Verifier normal dependency graph hygiene
+        run: scripts/check_verifier_deps.sh
+      - name: Standalone verifier consumer build
+        run: scripts/check_verifier_consumer.sh
+      # The consumer step fetches the locked workspace for offline graph checks.
+      - name: Check crate dependency isolation
+        run: scripts/check-crate-deps.sh --all
+      - name: Check default and CLI parameter-set graphs
+        run: scripts/check_set_feature_graph.sh
+      # Workspace tests unify prover features into the verifier's dependencies.
+      - name: Test dovetail-verifier in isolation
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo test --locked --profile ci -p dovetail-verifier -- --color never | tee "$RUNNER_TEMP/verifier"
+          grep -Fx 'test tests::retained_profile_is_bound_to_its_installed_count ... ok' "$RUNNER_TEMP/verifier"
+      # The opening prover enables reduction helpers in a workspace build.
+      - name: Test proof utilities without prover features
+        run: cargo test --profile ci --locked --no-default-features -p dovetail-proof
+      # The facade's dev-dependencies enable prover features on shared crates.
+      - name: Run verifier tests that need cross-crate test hooks
+        run: |
+          cargo test --profile ci --locked --no-default-features --lib -p dovetail-hash -p dovetail-proof --features test-hooks
+          cargo test --profile ci --locked --no-default-features --lib -p dovetail --features test-hooks
+
+  # Only aggregate and CLI need multiple consumers of the same binaries.
+  # Restore the GKR and PCS features contributed by other workspace tests.
+  test-build:
+    timeout-minutes: ${{ github.event_name == 'pull_request' && 30 || 45 }}
+    needs: changes
+    if: needs.changes.outputs.required == 'true'
+    name: Build aggregate and CLI tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions-rust-lang/setup-rust-toolchain@3f76200202540b8520e0c156f4476e06c333d410 # v2.0.2
+        with:
+          cache: false
+      # The aggregate group compiles nearly every dependency, so it alone
+      # writes the shared cache.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: ci-tests-mldsa
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Install cargo-nextest
+        uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
+        with:
+          tool: cargo-nextest
+      - name: Build and archive the test binaries
+        run: >-
+          cargo nextest archive --manifest-path Cargo.toml --locked --lib --bins --tests
+          -p dovetail -p dovetail-cli
+          --features dovetail/parallel,dovetail/test-hooks,dovetail-keccak-gkr/test-hooks,akita-pcs/transcript-keccak
+          --cargo-profile ci --timings
+          --archive-file "$RUNNER_TEMP/tests-aggregate.tar.zst"
+      - name: Upload test archive
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: tests-aggregate
+          path: ${{ runner.temp }}/tests-aggregate.tar.zst
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
+      - name: Upload compilation timings
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: workspace-compilation-timings-mldsa-aggregate
+          path: target/cargo-timings
+          if-no-files-found: warn
+          retention-days: 30
+
+  # The three heavy suites take about 40 minutes of test time for ML-DSA-44
+  # alone. Run each engine's large cases separately outside pull requests.
+  test:
+    timeout-minutes: 25
+    needs: [changes, test-build]
+    if: needs.changes.outputs.required == 'true'
+    name: Run workspace tests (aggregate mldsa${{ matrix.engine }}-${{ matrix.part }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        engine: [44, 65, 87]
+        part: [slow, remaining]
+    env:
+      ENGINE: ${{ matrix.engine }}
+      PART: ${{ matrix.part }}
+      SLOW_TESTS: >-
+        test(=protocol::tests::mldsa${{ matrix.engine }}::round_trips::protocol_refusal_suite_with_honest_controls)
+        | test(=protocol::tests::mldsa${{ matrix.engine }}::linear_weights::protocol_linear_weights_refusal_and_mutation_table)
+      # The component job shares the wide fixture and checks CLI pins.
+      COMPONENT_TESTS: >-
+        binary(=wide_protocol) | binary(=wide_usage) | test(::commands::prove::proof_vectors::distinct_keys_256)
+      HEAVY_TESTS: >-
+        test(=protocol::tests::mldsa${{ matrix.engine }}::round_trips::protocol_refusal_suite_at_1024)
+        | test(=protocol::tests::mldsa${{ matrix.engine }}::round_trips::protocol_refusal_suite_with_kept_setup_at_1024)
+        | test(=protocol::tests::mldsa${{ matrix.engine }}::round_trips::protocol_refusal_suite_with_kept_setup_at_4096)
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install cargo-nextest
+        uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
+        with:
+          tool: cargo-nextest
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: tests-aggregate
+          path: ${{ runner.temp }}
+      # CARGO_BIN_EXE_* in the integration tests points to the original
+      # target directory on the build runner.
+      - name: cargo nextest (workspace, default features)
+        run: |
+          # All three protocol modules live in dovetail. Give the
+          # 44 pair the complement so unrelated archive tests run once too.
+          if [ "$ENGINE" = 44 ]; then
+            group='not test(/^protocol::tests::mldsa(65|87)::/)'
+          else
+            group="test(/^protocol::tests::mldsa${ENGINE}::/)"
+          fi
+          case "$PART" in
+            slow) filter="$group & ($SLOW_TESTS)" ;;
+            remaining) filter="$group & not ($SLOW_TESTS)" ;;
+            *) echo "Unknown aggregate partition: $PART" >&2; exit 1 ;;
+          esac
+          artifact_dir="$RUNNER_TEMP/ci-test-timing"
+          mkdir -p "$artifact_dir"
+          start_epoch=$(date +%s)
+          set +e
+          cargo nextest run --archive-file "$RUNNER_TEMP/tests-aggregate.tar.zst" \
+            --extract-to "$GITHUB_WORKSPACE" --extract-overwrite \
+            --config-file .config/nextest.toml --profile ci \
+            --no-tests=fail -E "($filter) & not ($HEAVY_TESTS | $COMPONENT_TESTS)"
+          status=$?
+          end_epoch=$(date +%s)
+          printf '{"started_at_epoch":%s,"finished_at_epoch":%s,"exit_code":%s}\n' \
+            "$start_epoch" "$end_epoch" "$status" > "$artifact_dir/timing.json"
+          if [ -f target/nextest/ci/junit.xml ]; then
+            cp target/nextest/ci/junit.xml "$artifact_dir/junit.xml"
+          fi
+          exit "$status"
+      - name: Require each aggregate selection exactly once
+        run: |
+          python3 - <<'PY'
+          import os, re, xml.etree.ElementTree as ET
+          from collections import Counter
+          engine = os.environ["ENGINE"]
+          prefix = f"protocol::tests::mldsa{engine}::"
+          if os.environ["PART"] == "slow":
+              expected = re.findall(r"test\(=([\w:]+)\)", os.environ["SLOW_TESTS"])
+          else:
+              expected = [prefix + "stage_checks::protocol_body_length_bounds_refused_through_verify"]
+              if engine == "44":
+                  expected.append(prefix + "single_block::verifier_fused_dot_pass_matches_key_sums")
+              else:
+                  expected.append(prefix + "two_blocks::protocol_second_squeeze_block_sampler_faults_refused")
+          report = ET.parse("target/nextest/ci/junit.xml")
+          ran = Counter(case.get("name") for case in report.iter("testcase") if case.find("skipped") is None)
+          if len(expected) != 2 or any(ran[name] != 1 for name in expected):
+              raise SystemExit(f"Expected one result each: {[(name, ran[name]) for name in expected]}")
+          PY
+      - name: Render test timing summary
+        if: always()
+        run: |
+          if [ -f "$RUNNER_TEMP/ci-test-timing/junit.xml" ]; then
+            python3 scripts/nextest_timing_summary.py \
+              "$RUNNER_TEMP/ci-test-timing/junit.xml" \
+              --timing "$RUNNER_TEMP/ci-test-timing/timing.json" \
+              >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Upload test timing artifact
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ci-test-timing-mldsa-aggregate-${{ strategy.job-index }}
+          path: ${{ runner.temp }}/ci-test-timing
+          if-no-files-found: warn
+          retention-days: 30
+
+  test-heavy:
+    timeout-minutes: ${{ github.event_name == 'pull_request' && 25 || 40 }}
+    needs: [changes, test-build]
+    if: needs.changes.outputs.required == 'true'
+    name: Run heavy refusal suites (ML-DSA-${{ matrix.engine }}, ${{ matrix.size }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # Keep the two size budgets per engine. PRs only need the skip steps.
+        engine: ${{ fromJSON(github.event_name == 'pull_request' && '[44]' || '[44,65,87]') }}
+        size: [1024, 4096]
+        include:
+          - size: 1024
+            filter: >-
+              test(=protocol::tests::mldsa{0}::round_trips::protocol_refusal_suite_at_1024)
+              | test(=protocol::tests::mldsa{0}::round_trips::protocol_refusal_suite_with_kept_setup_at_1024)
+          - size: 4096
+            filter: test(=protocol::tests::mldsa{0}::round_trips::protocol_refusal_suite_with_kept_setup_at_4096)
+    env:
+      FILTER: ${{ format(matrix.filter, matrix.engine) }}
+    # On pull requests the job passes without running the suites, so the
+    # Test workspace gate treats it like every other check.
+    steps:
+      - name: Skip the heavy suites on pull requests
+        if: github.event_name == 'pull_request'
+        run: echo "The 1024- and 4096-signature refusal suites run on main, in merge groups and nightly."
+      - if: github.event_name != 'pull_request'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install cargo-nextest
+        if: github.event_name != 'pull_request'
+        uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
+        with:
+          tool: cargo-nextest
+      - if: github.event_name != 'pull_request'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: tests-aggregate
+          path: ${{ runner.temp }}
+      - name: cargo nextest (heavy refusal suites)
+        if: github.event_name != 'pull_request'
+        run: >-
+          cargo nextest run --archive-file "$RUNNER_TEMP/tests-aggregate.tar.zst"
+          --extract-to "$GITHUB_WORKSPACE" --extract-overwrite
+          --config-file .config/nextest.toml --profile ci --no-tests=fail
+          -E "package(=dovetail) & ($FILTER)"
+      # A nonempty union can still omit one of the two 1024-record suites.
+      - name: Require every selected refusal suite
+        if: github.event_name != 'pull_request'
+        run: |
+          python3 - <<'PY'
+          import os, re, xml.etree.ElementTree as ET
+          expected = re.findall(r"test\(=([\w:]+)\)", os.environ["FILTER"])
+          report = ET.parse("target/nextest/ci/junit.xml")
+          ran = [case.get("name") for case in report.iter("testcase") if case.find("skipped") is None]
+          if not expected or sorted(expected) != sorted(ran):
+              raise SystemExit(f"Expected refusal suites {expected}, got {ran}")
+          PY
+
+  # These feature suites compile different graphs. Run them beside the
+  # workspace suite, and require every lane through Test workspace.
+  test-mldsa-components:
+    timeout-minutes: ${{ github.event_name == 'pull_request' && 25 || 45 }}
+    needs: changes
+    if: needs.changes.outputs.required == 'true'
+    name: Test ML-DSA components (${{ matrix.lane }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - lane: hash
+          - lane: wide
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions-rust-lang/setup-rust-toolchain@3f76200202540b8520e0c156f4476e06c333d410 # v2.0.2
+        with:
+          cache: false
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          # Wide builds reuse the aggregate archive builder's dependencies.
+          shared-key: ${{ matrix.lane == 'wide' && 'ci-tests-mldsa' || format('ci-tests-mldsa-{0}', matrix.lane) }}
+          save-if: ${{ github.ref == 'refs/heads/main' && matrix.lane != 'wide' }}
+      # Retain the prover/security suites, one-thread pass and strict Clippy.
+      - name: ML-DSA hash crate prover tests and strict Clippy
+        if: matrix.lane == 'hash'
+        run: make -C crates/dovetail-hash test
+      # libtest shares the OnceLock proof across all mutations in this binary.
+      - name: Test wide public proofs and CLI refusals at 256 records
+        if: matrix.lane == 'wide'
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo test --locked --profile ci -p dovetail -p dovetail-cli --features dovetail/parallel --test wide_protocol --test wide_usage \
+            -- --color never | tee "$RUNNER_TEMP/wide"
+          for set in 65 87; do
+            test "$(grep -Fxc "test mldsa${set}::protocol::real_signatures_round_trip ... ok" "$RUNNER_TEMP/wide")" -eq 1
+            test "$(grep -Fxc "test mldsa${set}::dispatch::prove_rejects_foreign_signed_frame_before_key_file ... ok" "$RUNNER_TEMP/wide")" -eq 1
+          done
+          cargo test --locked --profile ci -p dovetail-cli --lib -- --color never --test-threads=1 \
+            prove::proof_vectors::distinct_keys_256 | tee "$RUNNER_TEMP/pins"
+          for set in 44 65 87; do
+            test "$(grep -Fxc "test mldsa${set}::commands::prove::proof_vectors::distinct_keys_256 ... ok" "$RUNNER_TEMP/pins")" -eq 1
+          done
+      # Select only the CLI so Cargo cannot unify engine test hooks into these proof vectors.
+      - name: Check serial CLI proof pins at 256 records
+        if: matrix.lane == 'wide'
+        shell: bash
+        run: |
+          set -euo pipefail
+          pins=(
+            mldsa44::commands::prove::proof_vectors::distinct_keys_256
+            mldsa65::commands::prove::proof_vectors::distinct_keys_256
+            mldsa87::commands::prove::proof_vectors::distinct_keys_256
+          )
+          test "${#pins[@]}" -eq 3
+          cargo test --locked --profile ci -p dovetail-cli --lib --no-default-features --features prover \
+            -- --exact "${pins[@]}" --test-threads=1 --color never | tee "$RUNNER_TEMP/serial-pins"
+          for name in "${pins[@]}"; do
+            test "$(grep -Fxc "test $name ... ok" "$RUNNER_TEMP/serial-pins")" -eq 1
+          done
+
+  # Keep the serial hooks isolated from the CLI's default parallel feature.
+  serial-refusals-build:
+    timeout-minutes: ${{ github.event_name == 'pull_request' && 25 || 45 }}
+    needs: changes
+    if: needs.changes.outputs.required == 'true'
+    name: Build serial ML-DSA refusal tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions-rust-lang/setup-rust-toolchain@3f76200202540b8520e0c156f4476e06c333d410 # v2.0.2
+        with:
+          cache: false
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: ci-tests-mldsa-serial-refusals
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Build the serial libtest binary
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo test --locked --profile ci -p dovetail --lib \
+            --no-default-features --features prover,test-hooks \
+            --no-run --message-format=json-render-diagnostics > "$RUNNER_TEMP/build.jsonl"
+          python3 - "$RUNNER_TEMP" <<'PY'
+          import json, pathlib, shutil, sys
+          temp = pathlib.Path(sys.argv[1])
+          with (temp / "build.jsonl").open() as messages:
+              # Require exactly one executable from this build, even on a warm cache.
+              binary, = (m["executable"] for m in map(json.loads, messages)
+                         if m["reason"] == "compiler-artifact" and m["executable"]
+                         and m["target"]["name"] == "dovetail" and m["target"]["kind"] == ["lib"]
+                         and m["profile"]["test"])
+          shutil.copyfile(binary, temp / "serial-libtest")
+          PY
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: serial-libtest
+          path: ${{ runner.temp }}/serial-libtest
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
+
+  serial-refusals:
+    timeout-minutes: ${{ github.event_name == 'pull_request' && 25 || 45 }}
+    needs: [changes, serial-refusals-build]
+    if: needs.changes.outputs.required == 'true'
+    name: Test ML-DSA components (refusals-${{ matrix.engine }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        engine: [44, 65, 87]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: serial-libtest
+          path: ${{ runner.temp }}
+      - name: Test serial binding and false claims at 256 records
+        working-directory: crates/dovetail
+        env:
+          # Direct libtest runs bypass .cargo/config.toml.
+          RUST_MIN_STACK: "8388608"
+          ENGINE: ${{ matrix.engine }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          prefix="protocol::tests::mldsa${ENGINE}"
+          tests=(
+            "$prefix::format_and_binding::protocol_honest_round_trip_and_cross_format_refusals"
+            "$prefix::format_and_binding::protocol_statement_binding_refusals"
+            "$prefix::round_trips::kept_setup_forced_root_refusals"
+            "$prefix::round_trips::relabelled_session_is_refused_with_fresh_and_kept_setup"
+            "$prefix::round_trips::protocol_refusal_suite_with_honest_controls"
+            "$prefix::round_trips::protocol_refusal_suite_with_kept_setup"
+            "$prefix::round_trips::a_proof_false_only_at_the_opening_is_refused_there_on_every_setup_path"
+          )
+          test "${#tests[@]}" -eq 7
+          chmod +x "$RUNNER_TEMP/serial-libtest"
+          "$RUNNER_TEMP/serial-libtest" --exact "${tests[@]}" --test-threads=1 --color never | tee "$RUNNER_TEMP/refusals"
+          for name in "${tests[@]}"; do
+            test "$(grep -Fxc "test $name ... ok" "$RUNNER_TEMP/refusals")" -eq 1
+          done
+
+  # Run single-consumer suites directly, without waiting for the archive.
+  # Keep the verifier build separate from every prover feature selection.
+  test-direct:
+    # A budget overrun fails visibly; it never turns missing tests green.
+    timeout-minutes: ${{ github.event_name == 'pull_request' && 30 || 45 }}
+    needs: changes
+    if: needs.changes.outputs.required == 'true'
+    name: Build and run workspace tests (${{ matrix.group }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - group: no-default-features
+            packages: --workspace --no-default-features
+          # Restore shared features from the two packages in the archive.
+          - group: remaining
+            packages: >-
+              --workspace --exclude dovetail --exclude dovetail-cli
+              --features dovetail-bit-test/parallel,dovetail-tables/parallel,dovetail-types/parallel-verifier,dovetail-verifier/parallel-verifier,dovetail-prover/parallel
+              --features dovetail-proof-prover/parallel,dovetail-proof-prover/test-hooks,dovetail-proof/test-hooks,dovetail-tables/test-hooks
+              --features dovetail-hash/prover,dovetail-hash/parallel-verifier,dovetail-hash/test-hooks
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions-rust-lang/setup-rust-toolchain@3f76200202540b8520e0c156f4476e06c333d410 # v2.0.2
+        with:
+          cache: false
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: ci-tests-mldsa-${{ matrix.group }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Install cargo-nextest
+        uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
+        with:
+          tool: cargo-nextest
+      - name: Run workspace tests
+        run: >-
+          cargo nextest run --manifest-path Cargo.toml --config-file .config/nextest.toml
+          --locked --lib --bins --tests ${{ matrix.packages }}
+          --profile ci --cargo-profile ci --no-tests=fail --timings
+      - name: Check witness construction with serial hashing
+        if: matrix.group == 'no-default-features'
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo test --profile ci --locked -p dovetail-tables --no-default-features --features prover --lib \
+            -- --color never witness:: | tee "$RUNNER_TEMP/witness"
+          grep -Eq '^test witness::.* \.\.\. ok$' "$RUNNER_TEMP/witness"
+      - name: Upload compilation timings and test results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: workspace-timings-${{ matrix.group }}
+          path: |
+            target/cargo-timings
+            target/nextest/ci/junit.xml
+          if-no-files-found: warn
+          retention-days: 30
+
+  test-mldsa-lane:
+    # A budget overrun fails visibly; it never turns missing tests green.
+    timeout-minutes: ${{ github.event_name == 'pull_request' && 25 || 45 }}
+    needs: changes
+    if: needs.changes.outputs.required == 'true'
+    name: Test ML-DSA lane and proof utilities
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions-rust-lang/setup-rust-toolchain@3f76200202540b8520e0c156f4476e06c333d410 # v2.0.2
+        with:
+          cache: false
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: ci-tests-mldsa-lane
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Test ML-DSA lane and proof utilities
+        run: |
+          set -euo pipefail
+          cargo test --profile ci --locked -p dovetail-tables -p dovetail-proof -p dovetail-proof-prover --features "$LANE_FEATURES"
+
+  test-workspace:
+    name: Test workspace
+    runs-on: ubuntu-latest
+    needs: [changes, fmt, taplo, typos, machete, clippy, doc, serial-build, test-build, test, test-heavy, test-direct, test-mldsa-components, serial-refusals-build, serial-refusals, test-mldsa-lane, keccak-simd, aarch64]
+    if: always()
+    steps:
+      - name: Check workspace test results
+        env:
+          CHANGES: ${{ needs.changes.result }}
+          REQUIRED: ${{ needs.changes.outputs.required }}
+        run: |
+          set -euo pipefail
+          test "$CHANGES" = success
+          case "$REQUIRED" in
+            true|false) ;;
+            *) exit 1 ;;
+          esac
+          status=0
+          for result in \
+            "fmt=${{ needs.fmt.result }}" \
+            "taplo=${{ needs.taplo.result }}" \
+            "typos=${{ needs.typos.result }}" \
+            "machete=${{ needs.machete.result }}" \
+            "clippy=${{ needs.clippy.result }}" \
+            "doc=${{ needs.doc.result }}" \
+            "serial-build=${{ needs.serial-build.result }}" \
+            "test-build=${{ needs.test-build.result }}" \
+            "test=${{ needs.test.result }}" \
+            "test-heavy=${{ needs.test-heavy.result }}" \
+            "test-direct=${{ needs.test-direct.result }}" \
+            "test-mldsa-components=${{ needs.test-mldsa-components.result }}" \
+            "serial-refusals-build=${{ needs.serial-refusals-build.result }}" \
+            "serial-refusals=${{ needs.serial-refusals.result }}" \
+            "test-mldsa-lane=${{ needs.test-mldsa-lane.result }}" \
+            "keccak-simd=${{ needs.keccak-simd.result }}" \
+            "aarch64=${{ needs.aarch64.result }}"; do
+            value="${result#*=}"
+            if [ "$value" = success ]; then
+              continue
+            fi
+            if [ "$REQUIRED" = false ] && [ "$value" = skipped ]; then
+              continue
+            fi
+            echo "Workspace test result: $result"
+            status=1
+          done
+          exit "$status"
+
+  # Each lane retains the original feature selections and forced backends.
+  # Keep the two long per-key sweeps and the dovetail-mldsa unit suite
+  # on separate runners, away from the tables dependency builds.
+  keccak-simd-tests:
+    # A budget overrun fails visibly; it never turns missing tests green.
+    timeout-minutes: ${{ github.event_name == 'pull_request' && 25 || 45 }}
+    needs: changes
+    if: needs.changes.outputs.required == 'true'
+    name: Stable Keccak runtime dispatch (${{ matrix.lane }}, ${{ matrix.backend }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {lane: baseline, backend: auto}
+          - {lane: baseline-mldsa, backend: auto}
+          - {lane: gkr, backend: auto}
+          - {lane: keccak, backend: platform}
+          - {lane: keccak, backend: avx2}
+          - {lane: keccak, backend: avx512}
+    runs-on: ubuntu-latest
+    env:
+      CARGO_BUILD_TARGET: x86_64-unknown-linux-gnu
+      SDE_SHA256: 94e97d623fec54385686e1e7ba65ebc9941748c05ee451423948334892bf2b50
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions-rust-lang/setup-rust-toolchain@3f76200202540b8520e0c156f4476e06c333d410 # v2.0.2
+        with:
+          cache: false
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          # Share each lane's dependencies across backends, with one writer on main.
+          shared-key: keccak-simd-${{ matrix.lane }}
+          save-if: ${{ github.ref == 'refs/heads/main' && (matrix.backend == 'auto' || matrix.backend == 'platform') }}
+      # Without `test-hooks` the environment setting is ignored.
+      - name: Test Keccak with runtime dispatch
+        if: matrix.lane == 'baseline'
+        run: cargo test --release --locked -p dovetail-keccak
+      - name: Detect whether x86 emulation is needed
+        id: emulation
+        # Baseline Keccak above must see the host CPU. All auto lanes
+        # also run ML-DSA tests that need the full x86 feature set.
+        if: matrix.backend != 'platform'
+        shell: bash
+        run: |
+          set -euo pipefail
+          # AVX-512 key unpack also requires BW and VBMI, and candidate
+          # compaction requires BW and VBMI2; otherwise each falls back.
+          if [[ "${{ matrix.backend }}" == avx2 ]] && grep -qw avx2 /proc/cpuinfo; then
+            echo "needs-sde=false" >> "$GITHUB_OUTPUT"
+          elif grep -qw avx2 /proc/cpuinfo && \
+             grep -qw avx512f /proc/cpuinfo && \
+             grep -qw avx512bw /proc/cpuinfo && \
+             grep -qw avx512vbmi /proc/cpuinfo && \
+             grep -qw avx512dq /proc/cpuinfo && \
+             grep -qw avx512vl /proc/cpuinfo && \
+             grep -qw avx512_vbmi2 /proc/cpuinfo && \
+             grep -qw vpclmulqdq /proc/cpuinfo && \
+             grep -qw gfni /proc/cpuinfo && \
+             grep -qw pclmulqdq /proc/cpuinfo; then
+            echo "All x86 backends run natively"
+            echo "needs-sde=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "needs-sde=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Cache Intel SDE archive
+        id: sde-cache
+        if: steps.emulation.outputs.needs-sde == 'true'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/sde.tar.xz
+          key: intel-sde-Linux-x86_64-10.13.1-2026-07-28-${{ env.SDE_SHA256 }}
+      - name: Download Intel SDE archive
+        if: steps.emulation.outputs.needs-sde == 'true' && steps.sde-cache.outputs.cache-hit != 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl --fail --location --retry 3 --output "$RUNNER_TEMP/sde.tar.xz" \
+            https://downloadmirror.intel.com/924984/sde-external-10.13.1-2026-07-28-lin.tar.xz
+      - name: Ensure every x86 backend can execute
+        if: steps.emulation.outputs.needs-sde == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          archive="$RUNNER_TEMP/sde.tar.xz"
+          echo "$SDE_SHA256  $archive" | sha256sum --check --strict
+          sde_dir="$(mktemp -d "$RUNNER_TEMP/sde.XXXXXX")"
+          tar -xJf "$archive" --strip-components=1 -C "$sde_dir"
+          test -x "$sde_dir/sde64"
+          # Cargo runs test binaries under SDE, including their child probes.
+          echo "CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER=$sde_dir/sde64 -spr --" >> "$GITHUB_ENV"
+      # One writer, on main, after the checksum above has passed.
+      - name: Save Intel SDE archive
+        if: >-
+          steps.emulation.outputs.needs-sde == 'true' && steps.sde-cache.outputs.cache-hit != 'true'
+          && github.ref == 'refs/heads/main' && matrix.lane == 'gkr'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/sde.tar.xz
+          key: ${{ steps.sde-cache.outputs.cache-primary-key }}
+      - name: Test the Keccak GKR x86 kernels and pinned proofs
+        if: matrix.lane == 'gkr'
+        env:
+          RUSTFLAGS: '-D warnings -C target-feature=+avx512f,+avx512bw,+avx512vbmi,+vpclmulqdq,+gfni,+pclmulqdq'
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Both Linux workspace jobs run the full chain suite natively.
+          # Emulating the coordinate sweep alone can take over 40 minutes.
+          # Under SDE, exercise every kernel and replay the pinned chains.
+          gkr=(cargo test --profile ci --locked -p dovetail-keccak-gkr)
+          if [[ "${{ steps.emulation.outputs.needs-sde }}" == true ]]; then
+            "${gkr[@]}" -- --skip chain::tests::
+            "${gkr[@]}" --lib -- --exact chain::tests::chain_golden_transcripts --color never |
+              tee "$RUNNER_TEMP/gkr-pins"
+            grep -Fx 'test chain::tests::chain_golden_transcripts ... ok' "$RUNNER_TEMP/gkr-pins"
+          else
+            "${gkr[@]}"
+          fi
+      # Keep the default release flags for these tests. The GKR target
+      # features above apply only to the GKR command.
+      - name: Test ML-DSA per-key kernels
+        if: matrix.lane == 'gkr' || matrix.backend == 'avx512'
+        shell: bash
+        run: |
+          set -euo pipefail
+          portable=perkey::tests::streamed_portable_matches_two_pass_on_ten_thousand_keys_and_all_widths
+          if [[ "${{ matrix.backend }}" == avx512 ]]; then
+            filters=(--exact "$portable")
+            expected=$portable
+          else
+            filters=(perkey::tests:: --skip "$portable")
+            expected=perkey::tests::wiring::all_selectable_kernels_match_portable_on_10001_keys_with_repeats
+          fi
+          DOVETAIL_REQUIRE_X86_LEVELS=1 cargo test --release --locked -p dovetail-mldsa-arith --all-features --lib \
+            -- --color never "${filters[@]}" | tee "$RUNNER_TEMP/per-key"
+          grep -Fx "test $expected ... ok" "$RUNNER_TEMP/per-key"
+      # Reuse the portable per-key sweep's release harness before forcing
+      # the Keccak backend in the binding step.
+      - name: Test remaining ML-DSA arithmetic units
+        if: matrix.backend == 'avx512'
+        run: |
+          DOVETAIL_REQUIRE_X86_LEVELS=1 cargo test --release --locked -p dovetail-mldsa-arith --all-features --lib -- --skip perkey::tests::
+      - name: Test ML-DSA unit kernels
+        if: matrix.lane == 'baseline'
+        run: cargo test --release --locked -p dovetail-mldsa --all-features --lib
+      # Avoid per-crate ThinLTO across both tables feature graphs. Use the
+      # same release settings for their shared dependencies in both steps.
+      - name: Test ML-DSA verification, witnesses and signing
+        if: matrix.lane == 'baseline-mldsa'
+        env:
+          CARGO_PROFILE_RELEASE_LTO: "off"
+        shell: bash
+        run: |
+          set -euo pipefail
+          # --tests would also run the unit harness. Preserve the example
+          # build and doctests normally included by an unfiltered cargo test.
+          cargo build --release --locked -p dovetail-mldsa-arith --all-features --examples
+          cargo test --release --locked -p dovetail-mldsa --all-features --test '*'
+          cargo test --release --locked -p dovetail-mldsa --all-features --doc
+          cargo test --release --locked -p dovetail-mldsa-arith --all-features --doc
+          # Keep full proof suites native. Exercise the relocated relation
+          # and witness code under SDE, including the four integration modules.
+          cargo test --release --locked -p dovetail-tables --features prover,parallel --lib --test lane \
+            -- --color never relation:: witness:: frozen_vectors:: witness_rows:: windows:: fixture:: | tee "$RUNNER_TEMP/rows"
+          for module in relation witness frozen_vectors witness_rows windows fixture; do
+            grep -Eq "^test ${module}::.* \.\.\. ok$" "$RUNNER_TEMP/rows"
+          done
+      - name: Test standalone ML-DSA verifier relation
+        if: matrix.lane == 'baseline-mldsa'
+        env:
+          CARGO_PROFILE_RELEASE_LTO: "off"
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo test --release --locked -p dovetail-tables --no-default-features --lib \
+            -- --color never relation:: | tee "$RUNNER_TEMP/relation"
+          grep -Eq '^test relation::.* \.\.\. ok$' "$RUNNER_TEMP/relation"
+          cargo test --release --locked -p dovetail-tables --no-default-features --doc
+      # test-hooks is Keccak's only feature. Run that suite once
+      # per backend and reuse the build for native binding checks.
+      - name: Test Keccak and ML-DSA binding on the selected backend
+        if: matrix.lane == 'keccak'
+        env:
+          DOVETAIL_KECCAK_BACKEND: ${{ matrix.backend }}
+        run: |
+          set -euo pipefail
+          cargo test --release --locked -p dovetail-mldsa -p dovetail-keccak --all-features \
+            --features dovetail-keccak/test-hooks --test batch_hash -- --color never |
+            tee "$RUNNER_TEMP/batch-hash"
+          grep -Fx 'test batch_mu_matches_scalar_corpus ... ok' "$RUNNER_TEMP/batch-hash"
+          cargo test --release --locked -p dovetail-keccak --features test-hooks \
+            -- --color never | tee "$RUNNER_TEMP/keccak"
+          grep -Fx 'test tests::selected_width_matches_backend_name ... ok' "$RUNNER_TEMP/keccak"
+
+  # Preserve the existing check name for repositories requiring it directly.
+  keccak-simd:
+    name: Stable Keccak runtime dispatch
+    needs: [changes, keccak-simd-tests]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require every x86 lane to pass
+        env:
+          CHANGES: ${{ needs.changes.result }}
+          REQUIRED: ${{ needs.changes.outputs.required }}
+          LANES: ${{ needs.keccak-simd-tests.result }}
+        run: |
+          set -euo pipefail
+          test "$CHANGES" = success
+          if [ "$REQUIRED" = false ]; then
+            test "$LANES" = skipped
+          else
+            test "$REQUIRED" = true
+            test "$LANES" = success
+          fi
+
+  aarch64:
+    # A budget overrun fails visibly; it never turns missing tests green.
+    timeout-minutes: ${{ github.event_name == 'pull_request' && 25 || 45 }}
+    needs: changes
+    if: needs.changes.outputs.required == 'true'
+    name: AArch64 NEON kernels and pinned proofs (${{ matrix.set }})
+    runs-on: ubuntu-24.04-arm
+    env:
+      RUSTFLAGS: '-D warnings'
+    strategy:
+      fail-fast: false
+      matrix:
+        set: [components, kernels]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions-rust-lang/setup-rust-toolchain@3f76200202540b8520e0c156f4476e06c333d410 # v2.0.2
+        with:
+          cache: false
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: aarch64-tests
+          save-if: ${{ github.ref == 'refs/heads/main' && matrix.set == 'components' }}
+      - name: Require an AArch64 runner
+        run: test "$(uname -m)" = aarch64
+      - name: Test AArch64 Keccak GKR baseline
+        if: matrix.set == 'kernels'
+        run: cargo test --profile ci --locked -p dovetail-keccak-gkr
+      - name: Lint AArch64 Keccak GKR PMULL kernels and consumer
+        if: matrix.set == 'kernels'
+        env:
+          RUSTFLAGS: '-D warnings -C target-feature=+aes'
+        run: cargo clippy --locked -p dovetail-keccak-gkr --all-targets --all-features -- -D warnings
+      # The NEON module of the ML-DSA transforms is compiled on AArch64 only,
+      # so this is the one job where Clippy reads its unsafe blocks.
+      - name: Lint the ML-DSA transforms' NEON module
+        if: matrix.set == 'kernels'
+        run: cargo clippy --locked -p dovetail-mldsa -p dovetail-mldsa-arith --all-targets --all-features -- -D warnings
+      - name: Test AArch64 Keccak GKR PMULL kernels
+        if: matrix.set == 'kernels'
+        run: |
+          set -euo pipefail
+          grep -qw aes /proc/cpuinfo
+          grep -qw pmull /proc/cpuinfo
+          RUSTFLAGS='-D warnings -C target-feature=+aes' cargo test --profile ci --locked -p dovetail-keccak-gkr
+      - name: Test AArch64 Keccak
+        if: matrix.set == 'kernels'
+        run: cargo test --release --locked -p dovetail-keccak
+      - name: Test the hybrid AArch64 Keccak backend
+        if: matrix.set == 'kernels'
+        run: |
+          set -euo pipefail
+          if grep -qw sha3 /proc/cpuinfo; then
+            # The ignored refill test needs both conditioned states from this Keccak run.
+            export DOVETAIL_REQUIRE_AARCH64_SHA3=1
+            export DOVETAIL_FUSED_REFILL_EXPORT="$RUNNER_TEMP/refill.bin"
+            DOVETAIL_KECCAK_BACKEND=hybrid cargo test --release --locked -p dovetail-keccak --features test-hooks \
+              -- --color never | tee "$RUNNER_TEMP/keccak"
+            grep -Fx 'test tests::selected_width_matches_backend_name ... ok' "$RUNNER_TEMP/keccak"
+            test -s "$DOVETAIL_FUSED_REFILL_EXPORT"
+            refill=perkey::tests::wiring::scripted::conditioned_fifth_state_drives_production_refill
+            cargo test --release --locked -p dovetail-mldsa-arith --features prover --lib \
+              -- --ignored --exact "$refill" --color never | tee "$RUNNER_TEMP/refill-test"
+            grep -Fx "test $refill ... ok" "$RUNNER_TEMP/refill-test"
+            DOVETAIL_KECCAK_BACKEND=hybrid cargo test --release --locked -p dovetail-mldsa -p dovetail-keccak --all-features --features dovetail-keccak/test-hooks --test batch_hash -- --color never |
+              tee "$RUNNER_TEMP/batch-hash"
+            grep -Fx 'test batch_mu_matches_scalar_corpus ... ok' "$RUNNER_TEMP/batch-hash"
+          else
+            echo "runner lacks SHA3; the hybrid backend is not selectable here"
+          fi
+      # The standalone verifier must have no prover features unified into it.
+      - name: Test standalone ML-DSA verifier relation
+        if: matrix.set == 'kernels'
+        run: cargo test --release --locked -p dovetail-tables --no-default-features
+      - name: Test ML-DSA verification, lane fixtures and signing
+        if: matrix.set == 'components'
+        run: |
+          set -euo pipefail
+          cargo test --profile ci --locked -p dovetail-tables -p dovetail-proof -p dovetail-proof-prover -p dovetail-mldsa -p dovetail-mldsa-arith -p dovetail-prover -p dovetail-bit-test --features "$LANE_FEATURES"
+      - name: Test parallel NEON claim tables
+        if: matrix.set == 'components'
+        run: |
+          set -euo pipefail
+          prefix=simd_contract::tests::shared_group_tables_
+          cargo test --profile ci --locked -p dovetail-bit-test --features parallel --lib "$prefix" -- --color never |
+            tee "$RUNNER_TEMP/claim-tables"
+          grep -Fx "test ${prefix}match_portable_across_panels_and_octet_tails ... ok" "$RUNNER_TEMP/claim-tables"
+          grep -Fx "test ${prefix}cross_bridge_batches_and_respect_memory_cap ... ok" "$RUNNER_TEMP/claim-tables"

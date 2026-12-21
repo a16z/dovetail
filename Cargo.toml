@@ -1,0 +1,133 @@
+# Release-speed test profile for CI: prover kernels are unusable under the
+# dev profile on hosted runners, but assertion coverage must survive.
+[profile.ci]
+inherits = "release"
+debug-assertions = true
+overflow-checks = true
+
+# Fast local iteration: the leaf crate under edit compiles at opt 1
+# while the heavy dependency graph (akita, jolt) stays optimized and
+# cached. Benches and tier-2 gates still use --release.
+[profile.dev]
+opt-level = 1
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+opt-level = 3
+
+[workspace]
+resolver = "2"
+members = [
+  "crates/dovetail-proof",
+  "crates/dovetail-proof-prover",
+  "crates/dovetail",
+  "crates/dovetail-prover",
+  "crates/dovetail-verifier",
+  "crates/dovetail-types",
+  "crates/dovetail-protocol",
+  "crates/dovetail-cli",
+  "crates/dovetail-tables",
+  "crates/dovetail-keccak",
+  "crates/dovetail-keccak-gkr",
+  "crates/dovetail-hash",
+  "crates/dovetail-mldsa",
+  "crates/dovetail-mldsa-arith",
+  "crates/dovetail-commitment",
+  "crates/dovetail-catalog",
+  "crates/dovetail-bit-test",
+]
+
+[workspace.package]
+version = "1.0.0"
+edition = "2021"
+rust-version = "1.99.1"
+license = "MIT OR Apache-2.0"
+authors = ["a16z and LayerZero Labs"]
+repository = "https://github.com/a16z/dovetail"
+homepage = "https://github.com/a16z/dovetail"
+publish = false
+
+[workspace.lints.rust]
+# Targets that prohibit local exceptions set forbid at the crate root.
+unsafe_code = "deny"
+
+[workspace.lints.clippy]
+pedantic = { level = "warn", priority = -1 }
+missing_errors_doc = "allow"
+missing_panics_doc = "allow"
+many_single_char_names = "allow"
+cast_possible_truncation = "allow"
+cast_sign_loss = "allow"
+
+# Workspace-local dependency policy. Shared libraries use explicit neutral
+# declarations for transcript-bearing edges; keep their source pins in sync.
+[workspace.dependencies]
+dovetail-verifier = { path = "crates/dovetail-verifier", default-features = false }
+dovetail-protocol = { path = "crates/dovetail-protocol", default-features = false }
+dovetail-types = { path = "crates/dovetail-types", default-features = false }
+dovetail-proof-prover = { path = "crates/dovetail-proof-prover", default-features = false }
+dovetail-proof = { path = "crates/dovetail-proof", default-features = false }
+dovetail-prover = { path = "crates/dovetail-prover", default-features = false }
+dovetail = { path = "crates/dovetail", default-features = false }
+dovetail-tables = { path = "crates/dovetail-tables", default-features = false }
+dovetail-mldsa = { path = "crates/dovetail-mldsa", default-features = false }
+dovetail-mldsa-arith = { path = "crates/dovetail-mldsa-arith", default-features = false }
+# Callers that use defaults opt in explicitly on these two edges.
+dovetail-bit-test = { path = "crates/dovetail-bit-test", default-features = false }
+dovetail-commitment = { path = "crates/dovetail-commitment", default-features = false }
+dovetail-keccak = { path = "crates/dovetail-keccak" }
+dovetail-keccak-gkr = { path = "crates/dovetail-keccak-gkr", default-features = false }
+dovetail-hash = { path = "crates/dovetail-hash", default-features = false }
+
+# Pin the reviewed dev replay and its matching Jolt transcript/field revision.
+# Advance them deliberately. A commit that moves the Akita revision moves, with
+# it, Cargo.lock and
+# `LINKED_BACKEND_REVISION` in dovetail-commitment.
+# A local checkout can still override the pins through a `[patch]` table in a
+# file passed to cargo with `--config`.
+akita-algebra = { git = "https://github.com/LayerZero-Labs/akita", rev = "e70338cdad5a6e664aa6af0f4f8e2fabc2f79d0f", default-features = false }
+akita-challenges = { git = "https://github.com/LayerZero-Labs/akita", rev = "e70338cdad5a6e664aa6af0f4f8e2fabc2f79d0f", default-features = false }
+# Keep the dev policy; v8 always recomputes the last live terminal blocks.
+# Catalogs must be regenerated with this exact policy and SIS tables.
+akita-config = { git = "https://github.com/LayerZero-Labs/akita", rev = "e70338cdad5a6e664aa6af0f4f8e2fabc2f79d0f", default-features = false, features = [
+  "dev-protocol",
+] }
+akita-cpu-backend = { git = "https://github.com/LayerZero-Labs/akita", rev = "e70338cdad5a6e664aa6af0f4f8e2fabc2f79d0f", default-features = false }
+akita-error = { git = "https://github.com/LayerZero-Labs/akita", rev = "e70338cdad5a6e664aa6af0f4f8e2fabc2f79d0f", default-features = false }
+jolt-field = { git = "https://github.com/a16z/jolt", rev = "0029819dcc0b65e868dbc9c0c214b4c42fc21ef2", default-features = false, features = [
+  "solinas",
+] }
+# The protocol selects the Keccak duplex transcript. Shared primitives inherit only the field.
+jolt-transcript = { git = "https://github.com/a16z/jolt", rev = "0029819dcc0b65e868dbc9c0c214b4c42fc21ef2", default-features = false, features = [
+  "solinas",
+] }
+spongefish-v8 = { package = "spongefish", version = "=0.8.0", default-features = false }
+jolt-poly = { git = "https://github.com/a16z/jolt", rev = "0029819dcc0b65e868dbc9c0c214b4c42fc21ef2", default-features = false }
+akita-params = { git = "https://github.com/LayerZero-Labs/akita", rev = "e70338cdad5a6e664aa6af0f4f8e2fabc2f79d0f", default-features = false }
+akita-pcs = { git = "https://github.com/LayerZero-Labs/akita", rev = "e70338cdad5a6e664aa6af0f4f8e2fabc2f79d0f", default-features = false }
+akita-planner = { git = "https://github.com/LayerZero-Labs/akita", rev = "e70338cdad5a6e664aa6af0f4f8e2fabc2f79d0f", default-features = false }
+akita-prover = { git = "https://github.com/LayerZero-Labs/akita", rev = "e70338cdad5a6e664aa6af0f4f8e2fabc2f79d0f", default-features = false }
+akita-schedules = { git = "https://github.com/LayerZero-Labs/akita", rev = "e70338cdad5a6e664aa6af0f4f8e2fabc2f79d0f", default-features = false }
+akita-serialization = { git = "https://github.com/LayerZero-Labs/akita", rev = "e70338cdad5a6e664aa6af0f4f8e2fabc2f79d0f", default-features = false }
+akita-sumcheck = { git = "https://github.com/LayerZero-Labs/akita", rev = "e70338cdad5a6e664aa6af0f4f8e2fabc2f79d0f", default-features = false }
+akita-transcript = { git = "https://github.com/LayerZero-Labs/akita", rev = "e70338cdad5a6e664aa6af0f4f8e2fabc2f79d0f", default-features = false }
+akita-types = { git = "https://github.com/LayerZero-Labs/akita", rev = "e70338cdad5a6e664aa6af0f4f8e2fabc2f79d0f", default-features = false }
+akita-verifier = { git = "https://github.com/LayerZero-Labs/akita", rev = "e70338cdad5a6e664aa6af0f4f8e2fabc2f79d0f", default-features = false }
+
+hybrid-array = "0.4.12"
+keccak = { version = "0.2.0", features = ["parallel"] }
+libc = "0.2"
+rayon = "1.10"
+aes = "0.9.4"
+ctr = "0.10.1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+shake = "0.1.0"
+sha2 = "0.11"
+# Dev-only independent SHAKE reference and cSHAKE API for tests.
+sha3-legacy = { package = "sha3", version = "0.10.9" }
+thiserror = "2"
+tracing = "0.1"
+tracing-chrome = "0.7"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "registry"] }
+zeroize = "1.8.2"

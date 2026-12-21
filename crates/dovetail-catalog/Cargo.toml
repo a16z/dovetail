@@ -1,0 +1,32 @@
+[package]
+workspace = "../.."
+name = "dovetail-catalog"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+homepage.workspace = true
+publish.workspace = true
+description = "Offline generator and drift checks for installed Dovetail opening catalogs."
+
+[[bin]]
+name = "generate_catalog"
+path = "src/main.rs"
+
+[dependencies]
+dovetail-types.workspace = true
+dovetail-commitment = { workspace = true, default-features = true }
+dovetail-mldsa.workspace = true
+akita-config = { workspace = true, features = ["binary"] }
+akita-error.workspace = true
+akita-params.workspace = true
+akita-pcs = { workspace = true, features = ["transcript-keccak"] }
+akita-planner = { workspace = true, features = ["catalog-gen", "binary"] }
+akita-schedules = { workspace = true, features = ["binary"] }
+akita-types = { workspace = true, features = ["binary"] }
+jolt-field.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,37 @@
+[package]
+workspace = "../.."
+name = "dovetail-mldsa"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+homepage.workspace = true
+publish.workspace = true
+description = "ML-DSA (FIPS 204) verification and bounded Dovetail witness export; fixture signing behind `signing`"
+
+[features]
+default = []
+prover = []
+# Reference helpers for the arithmetic crate’s unit tests.
+test-utils = []
+# The message representatives of a large batch on the current Rayon pool:
+# public hashing only, no prover code.
+parallel-verifier = ["dep:rayon"]
+parallel = ["prover", "parallel-verifier"]
+signing = ["dep:zeroize", "shake/zeroize"]
+
+[dependencies]
+rayon = { workspace = true, optional = true }
+dovetail-keccak = { workspace = true }
+shake = { workspace = true }
+zeroize = { workspace = true, optional = true }
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+sha2 = { workspace = true }
+sha3-legacy = { workspace = true }
+hybrid-array = { workspace = true }

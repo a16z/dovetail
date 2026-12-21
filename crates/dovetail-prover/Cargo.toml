@@ -1,0 +1,54 @@
+[package]
+workspace = "../.."
+name = "dovetail-prover"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+homepage.workspace = true
+publish.workspace = true
+description = "Aggregate proving driver, witness construction and commitment openings for Dovetail."
+
+[features]
+trace = [
+  "dovetail-proof/trace",
+  "dovetail-proof-prover/trace",
+  "dovetail-tables/trace",
+]
+test-support = []
+# Keep CPU kernels parallel when the CLI combines serial proving with parallel verification.
+parallel-cpu = ["dovetail-proof-prover/parallel-cpu"]
+parallel = [
+  "dep:rayon",
+  "dovetail-bit-test/parallel",
+  "dovetail-tables/parallel",
+  "dovetail-types/parallel-verifier",
+  "dovetail-proof/parallel",
+  "dovetail-proof-prover/parallel",
+]
+
+[dependencies]
+akita-error.workspace = true
+akita-pcs.workspace = true
+akita-serialization.workspace = true
+akita-transcript.workspace = true
+akita-types = { workspace = true, features = ["binary"] }
+dovetail-bit-test.workspace = true
+dovetail-commitment.workspace = true
+dovetail-keccak-gkr.workspace = true
+dovetail-hash = { workspace = true, features = ["prover"] }
+dovetail-mldsa = { workspace = true, features = ["prover"] }
+dovetail-mldsa-arith = { workspace = true, features = ["prover"] }
+dovetail-proof = { workspace = true, features = ["prover"] }
+dovetail-proof-prover.workspace = true
+dovetail-protocol.workspace = true
+dovetail-tables = { workspace = true, features = ["prover"] }
+dovetail-types.workspace = true
+rayon = { workspace = true, optional = true }
+jolt-field.workspace = true
+tracing.workspace = true
+
+[lints]
+workspace = true
