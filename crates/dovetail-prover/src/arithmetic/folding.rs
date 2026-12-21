@@ -73,32 +73,27 @@ pub fn build_octet_luts(weights: &[Ext2]) -> Vec<[Ext2; 256]> {
 
 #[inline]
 fn fold_nonzero_octets(bytes: &[i8], luts: &[[Ext2; 256]]) -> Ext2 {
-    let mut sum = Ext2::zero();
-    for (group, lut) in bytes.as_chunks::<8>().0.iter().zip(luts) {
-        let word = load_octet(group);
-        if word == 0 {
-            continue;
-        }
-        // Each seven-bit addition is at most 254. The high bit marks
-        // precisely the nonzero lanes, including any negative i8.
-        let low = 0x7f7f_7f7f_7f7f_7f7f;
-        sum += lut[octet_mask(word | ((word & low) + low), 7)];
-    }
-    sum
+    bytes
+        .as_chunks::<8>()
+        .0
+        .iter()
+        .zip(luts)
+        .map(|(group, lut)| {
+            let word = load_octet(group);
+            // Each seven-bit addition is at most 254. The high bit marks
+            // precisely the nonzero lanes, including any negative i8.
+            let low = 0x7f7f_7f7f_7f7f_7f7f;
+            lut[octet_mask(word | ((word & low) + low), 7)]
+        })
+        .sum()
 }
 
 #[inline]
 fn fold_high_octets(bytes: &[i8], luts: &[[Ext2; 256]], bits: &mut [Ext2]) {
     for (group, lut) in bytes.as_chunks::<8>().0.iter().zip(luts) {
         let word = load_octet(group);
-        if word == 0 {
-            continue;
-        }
         for (k, value) in bits.iter_mut().enumerate() {
-            let m = octet_mask(word, (k + 2) as u32);
-            if m != 0 {
-                *value += lut[m];
-            }
+            *value += lut[octet_mask(word, (k + 2) as u32)];
         }
     }
 }
@@ -547,19 +542,6 @@ impl RoundTwoMasks {
     }
 }
 
-#[inline]
-fn slice_any_nonzero_i8(slice: &[i8]) -> bool {
-    let (chunks, tail) = slice.as_chunks::<8>();
-    let mut acc = 0_u64;
-    for chunk in chunks {
-        acc |= u64::from_le_bytes(chunk.map(|b| b as u8));
-    }
-    if acc != 0 {
-        return true;
-    }
-    tail.iter().any(|&v| v != 0)
-}
-
 /// Compute the off-grid value and leading coefficient from raw groups of
 /// four to 32 cells. Both endpoints already came from the children.
 #[inline]
@@ -600,8 +582,8 @@ fn eval_sparse_raw_rec<'a, P: ParamSet, const CHUNK: usize>(
         let b0 = (2 * p) * CHUNK;
         let b1 = b0 + CHUNK;
 
-        let h_any = slice_any_nonzero_i8(&h_rec[b0..b0 + span]);
-        let e_any = slice_any_nonzero_i8(&e_rec[b0..b0 + span]);
+        let h_any = h_rec[b0..b0 + span].iter().fold(0_i8, |a, &v| a | v) != 0;
+        let e_any = e_rec[b0..b0 + span].iter().fold(0_i8, |a, &v| a | v) != 0;
         if h_any || e_any {
             let s0_f = fold_flag(&s_rec[b0..b1]);
             let s1_f = fold_flag(&s_rec[b1..b1 + CHUNK]);
