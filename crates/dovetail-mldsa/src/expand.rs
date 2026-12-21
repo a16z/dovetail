@@ -104,6 +104,14 @@ pub fn expand_matrices_with_usage(
     seeds: &[[u8; 32]],
     entries: &mut [&mut Coefficients],
 ) -> Vec<crate::Result<MatrixUsage>> {
+    #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+    if let Some(token) = dovetail_keccak::Sha3Token::detect() {
+        let cells = params.k * params.l;
+        if cells.is_multiple_of(2) {
+            return expand_matrices_with_usage_sha3_inreg(token, params, seeds, entries);
+        }
+    }
+
     struct ExpandWithUsage<'a, 'e> {
         params: &'a Params,
         seeds: &'a [[u8; 32]],
@@ -126,6 +134,95 @@ pub fn expand_matrices_with_usage(
         result: &mut result,
     });
     result
+}
+
+#[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+fn expand_matrices_with_usage_sha3_inreg(
+    token: dovetail_keccak::Sha3Token,
+    params: &Params,
+    seeds: &[[u8; 32]],
+    entries: &mut [&mut Coefficients],
+) -> Vec<crate::Result<MatrixUsage>> {
+    use crate::bounded::MATRIX_BLOCKS_PER_ENTRY;
+    use dovetail_keccak::{InterleavedStatePair, SHAKE_SUFFIX};
+
+    // Each 168-byte SHAKE128 block holds at most 56 3-byte candidates (4 * 56 = 224 < 256),
+    // so every ML-DSA matrix polynomial requires at least 5 blocks.
+    debug_assert_eq!(MATRIX_BLOCKS_PER_ENTRY, 5);
+    let cells = params.k * params.l;
+    let cols = params.l;
+    assert_eq!(entries.len(), seeds.len() * cells);
+
+    let mut results = Vec::with_capacity(seeds.len());
+    let mut overflow = InterleavedStatePair([0_u64; 50]);
+    let mut blocks = vec![0_usize; cells];
+    let mut lane_bytes = [0_u8; 168];
+
+    let consume_lane = |ov: &InterleavedStatePair,
+                        lane: usize,
+                        buf: &mut [u8; 168],
+                        poly: &mut Coefficients,
+                        mut filled: usize|
+     -> usize {
+        for w in 0..21 {
+            buf[8 * w..8 * w + 8].copy_from_slice(&ov.0[2 * w + lane].to_le_bytes());
+        }
+        let mut off = 0;
+        while off < 168 && filled < RING_DEGREE {
+            let cand = u32::from(buf[off])
+                | (u32::from(buf[off + 1]) << 8)
+                | ((u32::from(buf[off + 2]) & 0x7f) << 16);
+            if cand < crate::params::Q {
+                poly[filled] = cand as i32;
+                filled += 1;
+            }
+            off += 3;
+        }
+        filled
+    };
+
+    for (seed, seed_entries) in seeds.iter().zip(entries.chunks_exact_mut(cells)) {
+        let seed_words: [u64; 4] = core::array::from_fn(|i| {
+            u64::from_le_bytes(seed[8 * i..8 * i + 8].try_into().expect("8-byte word"))
+        });
+        for (pair, pair_entries) in seed_entries.chunks_exact_mut(2).enumerate() {
+            let [e0_slice, e1_slice] = pair_entries else {
+                unreachable!()
+            };
+            let e0 = 2 * pair;
+            let e1 = e0 + 1;
+            let s0 = (e0 % cols) as u64
+                | (((e0 / cols) as u64) << 8)
+                | (u64::from(SHAKE_SUFFIX) << 16);
+            let s1 = (e1 % cols) as u64
+                | (((e1 / cols) as u64) << 8)
+                | (u64::from(SHAKE_SUFFIX) << 16);
+            let mut filled = token.expand_pair_5blocks_inreg(
+                [&seed_words; 2],
+                [s0, s1],
+                e0_slice,
+                e1_slice,
+                &mut overflow,
+            );
+            let mut b0 = MATRIX_BLOCKS_PER_ENTRY;
+            let mut b1 = MATRIX_BLOCKS_PER_ENTRY;
+            while filled[0] < RING_DEGREE || filled[1] < RING_DEGREE {
+                token.permute_pair_interleaved(&mut overflow);
+                if filled[0] < RING_DEGREE {
+                    b0 += 1;
+                    filled[0] = consume_lane(&overflow, 0, &mut lane_bytes, e0_slice, filled[0]);
+                }
+                if filled[1] < RING_DEGREE {
+                    b1 += 1;
+                    filled[1] = consume_lane(&overflow, 1, &mut lane_bytes, e1_slice, filled[1]);
+                }
+            }
+            blocks[e0] = b0;
+            blocks[e1] = b1;
+        }
+        results.push(MatrixUsage::new(blocks.iter().copied()));
+    }
+    results
 }
 
 /// [`expand_matrices_with_usage`] with an explicit Keccak backend.

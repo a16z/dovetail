@@ -258,6 +258,64 @@ pub fn expand_packed_keys_batch(set: ParameterSet, pks: &[&[u8]], dst: &mut [u8]
     let key_bytes = packed_key_bytes(set);
     assert_eq!(dst.len(), pks.len() * key_bytes, "packed key batch length");
 
+    #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+    if dovetail_keccak::Sha3Token::detect().is_some() {
+        let cells = params.k() * params.l();
+        let mat_bytes = cells * PACKED_POLY_BYTES;
+        let mut scratch = vec![[0_i32; RING_DEGREE]; EXPAND_BATCH_KEYS * cells];
+        let mut seeds = [[0_u8; 32]; EXPAND_BATCH_KEYS];
+        let mut t1_poly = [0_i32; RING_DEGREE];
+
+        for (pk_chunk, out_chunk) in pks
+            .chunks(EXPAND_BATCH_KEYS)
+            .zip(dst.chunks_mut(EXPAND_BATCH_KEYS * key_bytes))
+        {
+            let count = pk_chunk.len();
+            for (idx, &pk) in pk_chunk.iter().enumerate() {
+                let (rho, _) = pk_split(params, pk)?;
+                seeds[idx] = rho;
+            }
+            let used_polys = &mut scratch[..count * cells];
+            let verdicts = {
+                let mut refs: Vec<&mut Coefficients> = used_polys.iter_mut().collect();
+                dovetail_mldsa::primitives::expand_matrices_with_usage(
+                    params,
+                    &seeds[..count],
+                    &mut refs,
+                )
+            };
+            for verdict in verdicts {
+                let _ = verdict?;
+            }
+            for (idx, (&pk, key_dst)) in pk_chunk
+                .iter()
+                .zip(out_chunk.chunks_exact_mut(key_bytes))
+                .enumerate()
+            {
+                let (mat_dst, t1_dst) = key_dst.split_at_mut(mat_bytes);
+                for (poly, dst_poly) in used_polys[idx * cells..(idx + 1) * cells]
+                    .iter()
+                    .zip(mat_dst.as_chunks_mut::<PACKED_POLY_BYTES>().0)
+                {
+                    pack_canonical_poly(poly, dst_poly);
+                }
+                let Ok((_, packed_t1)) = pk_split(params, pk) else {
+                    unreachable!("already validated pk_split above");
+                };
+                for (t1_chunk, dst_poly) in packed_t1
+                    .iter()
+                    .zip(t1_dst.as_chunks_mut::<PACKED_POLY_BYTES>().0)
+                {
+                    unpack_t1(t1_chunk, &mut t1_poly);
+                    shift_left_d(&mut t1_poly);
+                    ntt(&mut t1_poly);
+                    pack_residues_poly(&t1_poly, dst_poly);
+                }
+            }
+        }
+        return Ok(());
+    }
+
     struct Run<'a> {
         params: &'static Params,
         pks: &'a [&'a [u8]],
