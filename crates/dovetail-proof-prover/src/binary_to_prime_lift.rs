@@ -372,16 +372,7 @@ mod aarch64_counts {
         }
     }
 }
-#[cfg(not(all(
-    target_arch = "x86_64",
-    not(any(target_feature = "popcnt", target_feature = "avx512vpopcntdq")),
-    not(all(
-        target_feature = "avx512f",
-        target_feature = "avx512bw",
-        target_feature = "vpclmulqdq",
-        target_feature = "gfni"
-    ))
-)))]
+#[cfg(not(target_arch = "x86_64"))]
 fn fill_row_counts(bits: &[u64], row_words: usize, masks: &[u64], counts: &mut [u32]) {
     #[cfg(target_arch = "aarch64")]
     aarch64_counts::fill_rows(bits, row_words, masks, counts);
@@ -581,29 +572,11 @@ impl ProverTables {
     }
 }
 
-// The row counts of an `x86_64` build that enables no population count at compile time: the
-// kernels are chosen when the program runs, and the name of the fill above is theirs.
-#[cfg(all(
-    target_arch = "x86_64",
-    not(any(target_feature = "popcnt", target_feature = "avx512vpopcntdq")),
-    not(all(
-        target_feature = "avx512f",
-        target_feature = "avx512bw",
-        target_feature = "vpclmulqdq",
-        target_feature = "gfni"
-    ))
-))]
+// The row counts on x86_64 choose the best supported runtime SIMD kernel (including under
+// compile-time `+avx2`/`+avx512` builds so native builds never fall back to scalar).
+#[cfg(target_arch = "x86_64")]
 mod x86_counts;
-#[cfg(all(
-    target_arch = "x86_64",
-    not(any(target_feature = "popcnt", target_feature = "avx512vpopcntdq")),
-    not(all(
-        target_feature = "avx512f",
-        target_feature = "avx512bw",
-        target_feature = "vpclmulqdq",
-        target_feature = "gfni"
-    ))
-))]
+#[cfg(target_arch = "x86_64")]
 use x86_counts::fill_rows as fill_row_counts;
 
 #[cfg(all(test, target_arch = "aarch64"))]

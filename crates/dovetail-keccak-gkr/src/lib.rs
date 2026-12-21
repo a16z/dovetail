@@ -120,17 +120,7 @@ mod tests;
 mod field_vectors;
 
 /// Checked x86 population counts used by the parity bridge.
-#[cfg(all(
-    feature = "lift-counts",
-    target_arch = "x86_64",
-    not(any(target_feature = "popcnt", target_feature = "avx512vpopcntdq")),
-    not(all(
-        target_feature = "avx512f",
-        target_feature = "avx512bw",
-        target_feature = "vpclmulqdq",
-        target_feature = "gfni"
-    ))
-))]
+#[cfg(all(feature = "lift-counts", target_arch = "x86_64"))]
 #[allow(unsafe_code)]
 pub mod x86_counts;
 

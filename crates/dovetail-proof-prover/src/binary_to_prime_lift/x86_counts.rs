@@ -78,19 +78,22 @@ fn counter() -> RowCounter {
 }
 
 pub(super) fn fill_rows(bits: &[u64], row_words: usize, masks: &[u64], counts: &mut [u32]) {
+    if bits.is_empty() || row_words == 0 {
+        counts.fill(0);
+        return;
+    }
     let kernel = counter();
+    const ROW_BATCH: usize = 4;
     #[cfg(feature = "parallel")]
     counts
-        .par_chunks_exact_mut(LIFT_TERMS)
-        .zip(bits.par_chunks_exact(row_words))
-        .for_each(|(out, row)| kernel.count(row, masks, out));
+        .par_chunks_mut(ROW_BATCH * LIFT_TERMS)
+        .zip(bits.par_chunks(ROW_BATCH * row_words))
+        .for_each(|(out, rows)| kernel.count_batch(rows, row_words, masks, out, LIFT_TERMS));
     #[cfg(not(feature = "parallel"))]
     counts
-        .as_chunks_mut::<LIFT_TERMS>()
-        .0
-        .iter_mut()
-        .zip(bits.chunks_exact(row_words))
-        .for_each(|(out, row)| kernel.count(row, masks, out));
+        .chunks_mut(ROW_BATCH * LIFT_TERMS)
+        .zip(bits.chunks(ROW_BATCH * row_words))
+        .for_each(|(out, rows)| kernel.count_batch(rows, row_words, masks, out, LIFT_TERMS));
 }
 
 #[cfg(test)]
