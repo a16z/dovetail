@@ -329,6 +329,10 @@ mod aarch64_counts {
     }
 
     pub(super) fn fill_rows(bits: &[u64], row_words: usize, masks: &[u64], counts: &mut [u32]) {
+        #[cfg(all(target_os = "macos", target_endian = "little"))]
+        if dovetail_keccak_gkr::sme2_counts::try_fill_rows_128(bits, row_words, masks, counts) {
+            return;
+        }
         fill_rows_with_stride(bits, row_words, masks, counts, LIFT_TERMS);
     }
 

@@ -133,3 +133,13 @@ mod field_vectors;
 ))]
 #[allow(unsafe_code)]
 pub mod x86_counts;
+
+/// Checked macOS Apple Silicon SME2 population counts used by the parity bridge.
+#[cfg(all(
+    feature = "lift-counts",
+    target_arch = "aarch64",
+    target_os = "macos",
+    target_endian = "little"
+))]
+#[allow(unsafe_code)]
+pub mod sme2_counts;
