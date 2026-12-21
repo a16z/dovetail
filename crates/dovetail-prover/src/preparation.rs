@@ -260,7 +260,23 @@ pub fn assemble_bit_table_words<P: ParamSet>(records: usize, g: &[u64], v: &[u64
             .entered();
     let mut words = vec![0; P::LAYOUT.total_words(records)];
     let (g_words, rest) = words.split_at_mut(g.len());
-    g_words.copy_from_slice(g);
-    rest[..v.len()].copy_from_slice(v);
+    #[cfg(feature = "parallel")]
+    {
+        use rayon::prelude::*;
+        const CHUNK: usize = 1 << 16; // 512 KiB per task so page faults and copies run in parallel.
+        g_words
+            .par_chunks_mut(CHUNK)
+            .zip(g.par_chunks(CHUNK))
+            .for_each(|(dst, src)| dst.copy_from_slice(src));
+        rest[..v.len()]
+            .par_chunks_mut(CHUNK)
+            .zip(v.par_chunks(CHUNK))
+            .for_each(|(dst, src)| dst.copy_from_slice(src));
+    }
+    #[cfg(not(feature = "parallel"))]
+    {
+        g_words.copy_from_slice(g);
+        rest[..v.len()].copy_from_slice(v);
+    }
     words
 }
