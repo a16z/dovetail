@@ -1,0 +1,22 @@
+version: 2
+updates:
+  # Registry dependencies only. The akita stack is a git dependency pinned
+  # by rev (see workspace Cargo.toml); dependabot does not touch git pins.
+  - package-ecosystem: "cargo"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    groups:
+      # Both crates must use the same generation of the cipher traits.
+      aes-ctr:
+        patterns: ["aes", "ctr"]
+      rust-dependencies:
+        update-types: [minor, patch]
+
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    groups:
+      workflow-actions:
+        update-types: [minor, patch]

@@ -1,0 +1,3177 @@
+{
+  "schema_version": 2,
+  "scope": "Exact size-specific arithmetic checks of the numeric conditions of the projection-proof analysis (stated in the field scope of dense160.json), conditional on its comparison and moment statements and on its model (interactive protocol, source fixed before independent ideal ternary matrix entries, binding commitment); no new analytic theorem, no statement about the non-interactive protocol, and no security level of any protocol.",
+  "source_artifact_sha256": "06317371fc13d5a6679667be2c0c48ab7947f4ed80e71fe88fb634c37906202e",
+  "generator_sha256": "1395316ba5832480046dbca345306edce638eee7b95c80b076c7b76fb2f328c4",
+  "source_certificate": "dense160.json",
+  "lower_tail_provenance": "Recomputed here by lower_tail_bound from the closed-form comparison law, exact integer arithmetic with every rounding toward a larger bound; equal to the fraction stored in dense160.json. The collapse term is a separate exact fraction and is added before the power over groups.",
+  "modulus": "18446744073709551557",
+  "projection_bits": 136,
+  "honest_abort_bits": 40,
+  "min_source_log_n": 20,
+  "max_source_log_n": 33,
+  "lower_tail_grid_denominator": 1024,
+  "lower_tail_mass_bits": 64,
+  "cap_policy": "Minimal exact integer root at inherited moment order20 (balanced) or21 (verifier); no new moment-order search.",
+  "threshold_policy": "Source threshold = ceil((cap + 1) / threshold_divisor). A source whose centered squared norm is at least the threshold passes one group with probability at most group_failure, under the premises named in scope.",
+  "geometry_policy": "Exact dynamic programming for V+theta*S, theta in {0,1,4}; positive dyadic radices and fixed width families only. S excludes terminal coordinates. Ties minimize S then exponents lexicographically. The weight theta of a geometry is not the threshold divisor.",
+  "limitations": [
+    "No global topology or runtime optimality claim.",
+    "Independent groups require separate centered integer terminal-norm caps.",
+    "Source must be fixed before independent projection sampling.",
+    "The comparison and moment statements of the projection-proof analysis are premises; they are not proved or checked here.",
+    "Statistical certificate excludes sumcheck, PCS, Fiat-Shamir, PRG, and privacy guarantees."
+  ],
+  "records": [
+    {
+      "name": "balanced",
+      "log_n": 20,
+      "n": 1048576,
+      "groups": 4,
+      "widths": [
+        43,
+        43,
+        43,
+        43,
+        40
+      ],
+      "terminal_coordinates": 160,
+      "cap_per_group": "111789273740375",
+      "honest_abort_moment_order": 20,
+      "honest_moment_numerator": "18861418257213129818935996926155307689700054995050877319490395485353790830473532255467258497112970279182494390097106678190595900705123551801303293711245059967041015625",
+      "honest_moment_denominator": "2305843009213693952",
+      "threshold_divisor_numerator": "13025",
+      "threshold_divisor_denominator": "4",
+      "lower_tail_bound_numerator": "54831881441658979652975148376126430737217962808185920040792905609305896113548723308639",
+      "lower_tail_bound_denominator": "1067993517960455041197510853084776057301352261178326384973520803911109862890320275011481043468288",
+      "collapse_numerator": "8979466059757834846957691199719081773644900540088321",
+      "collapse_denominator": "6582018229284824168619876730229402019930943462534319453394436096",
+      "group_failure_numerator": "56288883110827751923442388804998547435775197416673488976899454776151886977784501061727",
+      "group_failure_denominator": "1067993517960455041197510853084776057301352261178326384973520803911109862890320275011481043468288",
+      "source_threshold": "34330679076",
+      "source_threshold_log2": 34.998779343596354,
+      "source_threshold_over_honest_energy": 32740.28689956665,
+      "norm_slack": 180.94277244357303,
+      "projection_bits_approx": 136.57304764868627,
+      "checks": {
+        "projection_failure_bound": true,
+        "honest_abort_bound": true,
+        "minimal_cap_at_fixed_moment_order": true,
+        "layer_thresholds_halve": true,
+        "terminal_threshold_above_cap": true,
+        "layer_fan_in_no_wrap": true,
+        "threshold_times_divisor_above_cap": true,
+        "source_threshold_below_modulus": true,
+        "canonical_defect_no_wrap": true
+      },
+      "geometries": [
+        {
+          "theta": 0,
+          "radix_exponents": [
+            8,
+            3,
+            3,
+            3,
+            3
+          ],
+          "radices": [
+            256,
+            8,
+            8,
+            8,
+            8
+          ],
+          "matrix_entries_V": 276576,
+          "retained_prefix_entries_S": 804960,
+          "retained_entries_including_terminal": 805120,
+          "forward_after_first_contributions": 34609152,
+          "verifier_extension_products_P": 5071,
+          "objective_value": 276576,
+          "layer_fan_in_no_wrap": true
+        },
+        {
+          "theta": 1,
+          "radix_exponents": [
+            10,
+            3,
+            3,
+            2,
+            2
+          ],
+          "radices": [
+            1024,
+            8,
+            8,
+            4,
+            4
+          ],
+          "matrix_entries_V": 351568,
+          "retained_prefix_entries_S": 201584,
+          "retained_entries_including_terminal": 201744,
+          "forward_after_first_contributions": 8666048,
+          "verifier_extension_products_P": 4463,
+          "objective_value": 553152,
+          "layer_fan_in_no_wrap": true
+        },
+        {
+          "theta": 4,
+          "radix_exponents": [
+            11,
+            3,
+            2,
+            2,
+            2
+          ],
+          "radices": [
+            2048,
+            8,
+            4,
+            4,
+            4
+          ],
+          "matrix_entries_V": 498112,
+          "retained_prefix_entries_S": 102512,
+          "retained_entries_including_terminal": 102672,
+          "forward_after_first_contributions": 4405952,
+          "verifier_extension_products_P": 4799,
+          "objective_value": 908160,
+          "layer_fan_in_no_wrap": true
+        }
+      ]
+    },
+    {
+      "name": "balanced",
+      "log_n": 21,
+      "n": 2097152,
+      "groups": 4,
+      "widths": [
+        43,
+        43,
+        43,
+        43,
+        40
+      ],
+      "terminal_coordinates": 160,
+      "cap_per_group": "223578547480749",
+      "honest_abort_moment_order": 20,
+      "honest_moment_numerator": "18861418257213129818935996926155307689700054995050877319490395485353790830473532255467258497112970279182494390097106678190595900705123551801303293711245059967041015625",
+      "honest_moment_denominator": "2305843009213693952",
+      "threshold_divisor_numerator": "13025",
+      "threshold_divisor_denominator": "4",
+      "lower_tail_bound_numerator": "54831881441658979652975148376126430737217962808185920040792905609305896113548723308639",
+      "lower_tail_bound_denominator": "1067993517960455041197510853084776057301352261178326384973520803911109862890320275011481043468288",
+      "collapse_numerator": "8979466059757834846957691199719081773644900540088321",
+      "collapse_denominator": "6582018229284824168619876730229402019930943462534319453394436096",
+      "group_failure_numerator": "56288883110827751923442388804998547435775197416673488976899454776151886977784501061727",
+      "group_failure_denominator": "1067993517960455041197510853084776057301352261178326384973520803911109862890320275011481043468288",
+      "source_threshold": "68661358152",
+      "source_threshold_log2": 35.998779343596354,
+      "source_threshold_over_honest_energy": 32740.28689956665,
+      "norm_slack": 180.94277244357303,
+      "projection_bits_approx": 136.57304764868627,
+      "checks": {
+        "projection_failure_bound": true,
+        "honest_abort_bound": true,
+        "minimal_cap_at_fixed_moment_order": true,
+        "layer_thresholds_halve": true,
+        "terminal_threshold_above_cap": true,
+        "layer_fan_in_no_wrap": true,
+        "threshold_times_divisor_above_cap": true,
+        "source_threshold_below_modulus": true,
+        "canonical_defect_no_wrap": true
+      },
+      "geometries": [
+        {
+          "theta": 0,
+          "radix_exponents": [
+            9,
+            3,
+            3,
+            3,
+            3
+          ],
+          "radices": [
+            512,
+            8,
+            8,
+            8,
+            8
+          ],
+          "matrix_entries_V": 320608,
+          "retained_prefix_entries_S": 804960,
+          "retained_entries_including_terminal": 805120,
+          "forward_after_first_contributions": 34609152,
+          "verifier_extension_products_P": 5327,
+          "objective_value": 320608,
+          "layer_fan_in_no_wrap": true
+        },
+        {
+          "theta": 1,
+          "radix_exponents": [
+            11,
+            3,
+            3,
+            2,
+            2
+          ],
+          "radices": [
+            2048,
+            8,
+            8,
+            4,
+            4
+          ],
+          "matrix_entries_V": 527696,
+          "retained_prefix_entries_S": 201584,
+          "retained_entries_including_terminal": 201744,
+          "forward_after_first_contributions": 8666048,
+          "verifier_extension_products_P": 5487,
+          "objective_value": 729280,
+          "layer_fan_in_no_wrap": true
+        },
+        {
+          "theta": 4,
+          "radix_exponents": [
+            12,
+            3,
+            2,
+            2,
+            2
+          ],
+          "radices": [
+            4096,
+            8,
+            4,
+            4,
+            4
+          ],
+          "matrix_entries_V": 850368,
+          "retained_prefix_entries_S": 102512,
+          "retained_entries_including_terminal": 102672,
+          "forward_after_first_contributions": 4405952,
+          "verifier_extension_products_P": 6847,
+          "objective_value": 1260416,
+          "layer_fan_in_no_wrap": true
+        }
+      ]
+    },
+    {
+      "name": "balanced",
+      "log_n": 22,
+      "n": 4194304,
+      "groups": 4,
+      "widths": [
+        43,
+        43,
+        43,
+        43,
+        40
+      ],
+      "terminal_coordinates": 160,
+      "cap_per_group": "447157094961498",
+      "honest_abort_moment_order": 20,
+      "honest_moment_numerator": "18861418257213129818935996926155307689700054995050877319490395485353790830473532255467258497112970279182494390097106678190595900705123551801303293711245059967041015625",
+      "honest_moment_denominator": "2305843009213693952",
+      "threshold_divisor_numerator": "13025",
+      "threshold_divisor_denominator": "4",
+      "lower_tail_bound_numerator": "54831881441658979652975148376126430737217962808185920040792905609305896113548723308639",
+      "lower_tail_bound_denominator": "1067993517960455041197510853084776057301352261178326384973520803911109862890320275011481043468288",
+      "collapse_numerator": "8979466059757834846957691199719081773644900540088321",
+      "collapse_denominator": "6582018229284824168619876730229402019930943462534319453394436096",
+      "group_failure_numerator": "56288883110827751923442388804998547435775197416673488976899454776151886977784501061727",
+      "group_failure_denominator": "1067993517960455041197510853084776057301352261178326384973520803911109862890320275011481043468288",
+      "source_threshold": "137322716303",
+      "source_threshold_log2": 36.998779343585845,
+      "source_threshold_over_honest_energy": 32740.28689932823,
+      "norm_slack": 180.9427724429142,
+      "projection_bits_approx": 136.57304764868627,
+      "checks": {
+        "projection_failure_bound": true,
+        "honest_abort_bound": true,
+        "minimal_cap_at_fixed_moment_order": true,
+        "layer_thresholds_halve": true,
+        "terminal_threshold_above_cap": true,
+        "layer_fan_in_no_wrap": true,
+        "threshold_times_divisor_above_cap": true,
+        "source_threshold_below_modulus": true,
+        "canonical_defect_no_wrap": true
+      },
+      "geometries": [
+        {
+          "theta": 0,
+          "radix_exponents": [
+            9,
+            3,
+            3,
+            3,
+            4
+          ],
+          "radices": [
+            512,
+            8,
+            8,
+            8,
+            16
+          ],
+          "matrix_entries_V": 375648,
+          "retained_prefix_entries_S": 1609920,
+          "retained_entries_including_terminal": 1610080,
+          "forward_after_first_contributions": 69218304,
+          "verifier_extension_products_P": 6703,
+          "objective_value": 375648,
+          "layer_fan_in_no_wrap": true
+        },
+        {
+          "theta": 1,
+          "radix_exponents": [
+            11,
+            3,
+            3,
+            2,
+            3
+          ],
+          "radices": [
+            2048,
+            8,
+            8,
+            4,
+            8
+          ],
+          "matrix_entries_V": 555216,
+          "retained_prefix_entries_S": 403168,
+          "retained_entries_including_terminal": 403328,
+          "forward_after_first_contributions": 17332096,
+          "verifier_extension_products_P": 6175,
+          "objective_value": 958384,
+          "layer_fan_in_no_wrap": true
+        },
+        {
+          "theta": 4,
+          "radix_exponents": [
+            12,
+            4,
+            2,
+            2,
+            2
+          ],
+          "radices": [
+            4096,
+            16,
+            4,
+            4,
+            4
+          ],
+          "matrix_entries_V": 909536,
+          "retained_prefix_entries_S": 190576,
+          "retained_entries_including_terminal": 190736,
+          "forward_after_first_contributions": 8192704,
+          "verifier_extension_products_P": 8223,
+          "objective_value": 1671840,
+          "layer_fan_in_no_wrap": true
+        }
+      ]
+    },
+    {
+      "name": "balanced",
+      "log_n": 23,
+      "n": 8388608,
+      "groups": 4,
+      "widths": [
+        43,
+        43,
+        43,
+        43,
+        40
+      ],
+      "terminal_coordinates": 160,
+      "cap_per_group": "894314189922996",
+      "honest_abort_moment_order": 20,
+      "honest_moment_numerator": "18861418257213129818935996926155307689700054995050877319490395485353790830473532255467258497112970279182494390097106678190595900705123551801303293711245059967041015625",
+      "honest_moment_denominator": "2305843009213693952",
+      "threshold_divisor_numerator": "13025",
+      "threshold_divisor_denominator": "4",
+      "lower_tail_bound_numerator": "54831881441658979652975148376126430737217962808185920040792905609305896113548723308639",
+      "lower_tail_bound_denominator": "1067993517960455041197510853084776057301352261178326384973520803911109862890320275011481043468288",
+      "collapse_numerator": "8979466059757834846957691199719081773644900540088321",
+      "collapse_denominator": "6582018229284824168619876730229402019930943462534319453394436096",
+      "group_failure_numerator": "56288883110827751923442388804998547435775197416673488976899454776151886977784501061727",
+      "group_failure_denominator": "1067993517960455041197510853084776057301352261178326384973520803911109862890320275011481043468288",
+      "source_threshold": "274645432606",
+      "source_threshold_log2": 37.998779343585845,
+      "source_threshold_over_honest_energy": 32740.28689932823,
+      "norm_slack": 180.9427724429142,
+      "projection_bits_approx": 136.57304764868627,
+      "checks": {
+        "projection_failure_bound": true,
+        "honest_abort_bound": true,
+        "minimal_cap_at_fixed_moment_order": true,
+        "layer_thresholds_halve": true,
+        "terminal_threshold_above_cap": true,
+        "layer_fan_in_no_wrap": true,
+        "threshold_times_divisor_above_cap": true,
+        "source_threshold_below_modulus": true,
+        "canonical_defect_no_wrap": true
+      },
+      "geometries": [
+        {
+          "theta": 0,
+          "radix_exponents": [
+            9,
+            4,
+            3,
+            3,
+            4
+          ],
+          "radices": [
+            512,
+            16,
+            8,
+            8,
+            16
+          ],
+          "matrix_entries_V": 434816,
+          "retained_prefix_entries_S": 3018944,
+          "retained_entries_including_terminal": 3019104,
+          "forward_after_first_contributions": 129806336,
+          "verifier_extension_products_P": 8079,
+          "objective_value": 434816,
+          "layer_fan_in_no_wrap": true
+        },
+        {
+          "theta": 1,
+          "radix_exponents": [
+            12,
+            3,
+            3,
+            2,
+            3
+          ],
+          "radices": [
+            4096,
+            8,
+            8,
+            4,
+            8
+          ],
+          "matrix_entries_V": 907472,
+          "retained_prefix_entries_S": 403168,
+          "retained_entries_including_terminal": 403328,
+          "forward_after_first_contributions": 17332096,
+          "verifier_extension_products_P": 8223,
+          "objective_value": 1310640,
+          "layer_fan_in_no_wrap": true
+        },
+        {
+          "theta": 4,
+          "radix_exponents": [
+            13,
+            4,
+            2,
+            2,
+            2
+          ],
+          "radices": [
+            8192,
+            16,
+            4,
+            4,
+            4
+          ],
+          "matrix_entries_V": 1614048,
+          "retained_prefix_entries_S": 190576,
+          "retained_entries_including_terminal": 190736,
+          "forward_after_first_contributions": 8192704,
+          "verifier_extension_products_P": 12319,
+          "objective_value": 2376352,
+          "layer_fan_in_no_wrap": true
+        }
+      ]
+    },
+    {
+      "name": "balanced",
+      "log_n": 24,
+      "n": 16777216,
+      "groups": 4,
+      "widths": [
+        43,
+        43,
+        43,
+        43,
+        40
+      ],
+      "terminal_coordinates": 160,
+      "cap_per_group": "1788628379845992",
+      "honest_abort_moment_order": 20,
+      "honest_moment_numerator": "18861418257213129818935996926155307689700054995050877319490395485353790830473532255467258497112970279182494390097106678190595900705123551801303293711245059967041015625",
+      "honest_moment_denominator": "2305843009213693952",
+      "threshold_divisor_numerator": "13025",
+      "threshold_divisor_denominator": "4",
+      "lower_tail_bound_numerator": "54831881441658979652975148376126430737217962808185920040792905609305896113548723308639",
+      "lower_tail_bound_denominator": "1067993517960455041197510853084776057301352261178326384973520803911109862890320275011481043468288",
+      "collapse_numerator": "8979466059757834846957691199719081773644900540088321",
+      "collapse_denominator": "6582018229284824168619876730229402019930943462534319453394436096",
+      "group_failure_numerator": "56288883110827751923442388804998547435775197416673488976899454776151886977784501061727",
+      "group_failure_denominator": "1067993517960455041197510853084776057301352261178326384973520803911109862890320275011481043468288",
+      "source_threshold": "549290865212",
+      "source_threshold_log2": 38.998779343585845,
+      "source_threshold_over_honest_energy": 32740.28689932823,
+      "norm_slack": 180.9427724429142,
+      "projection_bits_approx": 136.57304764868627,
+      "checks": {
+        "projection_failure_bound": true,
+        "honest_abort_bound": true,
+        "minimal_cap_at_fixed_moment_order": true,
+        "layer_thresholds_halve": true,
+        "terminal_threshold_above_cap": true,
+        "layer_fan_in_no_wrap": true,
+        "threshold_times_divisor_above_cap": true,
+        "source_threshold_below_modulus": true,
+        "canonical_defect_no_wrap": true
+      },
+      "geometries": [
+        {
+          "theta": 0,
+          "radix_exponents": [
+            9,
+            4,
+            4,
+            3,
+            4
+          ],
+          "radices": [
+            512,
+            16,
+            16,
+            8,
+            16
+          ],
+          "matrix_entries_V": 493984,
+          "retained_prefix_entries_S": 6013120,
+          "retained_entries_including_terminal": 6013280,
+          "forward_after_first_contributions": 258555904,
+          "verifier_extension_products_P": 9455,
+          "objective_value": 493984,
+          "layer_fan_in_no_wrap": true
+        },
+        {
+          "theta": 1,
+          "radix_exponents": [
+            12,
+            4,
+            3,
+            2,
+            3
+          ],
+          "radices": [
+            4096,
+            16,
+            8,
+            4,
+            8
+          ],
+          "matrix_entries_V": 966640,
+          "retained_prefix_entries_S": 755424,
+          "retained_entries_including_terminal": 755584,
+          "forward_after_first_contributions": 32479104,
+          "verifier_extension_products_P": 9599,
+          "objective_value": 1722064,
+          "layer_fan_in_no_wrap": true
+        },
+        {
+          "theta": 4,
+          "radix_exponents": [
+            13,
+            4,
+            3,
+            2,
+            2
+          ],
+          "radices": [
+            8192,
+            16,
+            8,
+            4,
+            4
+          ],
+          "matrix_entries_V": 1643632,
+          "retained_prefix_entries_S": 377712,
+          "retained_entries_including_terminal": 377872,
+          "forward_after_first_contributions": 16239552,
+          "verifier_extension_products_P": 13007,
+          "objective_value": 3154480,
+          "layer_fan_in_no_wrap": true
+        }
+      ]
+    },
+    {
+      "name": "balanced",
+      "log_n": 25,
+      "n": 33554432,
+      "groups": 4,
+      "widths": [
+        43,
+        43,
+        43,
+        43,
+        40
+      ],
+      "terminal_coordinates": 160,
+      "cap_per_group": "3577256759691983",
+      "honest_abort_moment_order": 20,
+      "honest_moment_numerator": "18861418257213129818935996926155307689700054995050877319490395485353790830473532255467258497112970279182494390097106678190595900705123551801303293711245059967041015625",
+      "honest_moment_denominator": "2305843009213693952",
+      "threshold_divisor_numerator": "13025",
+      "threshold_divisor_denominator": "4",
+      "lower_tail_bound_numerator": "54831881441658979652975148376126430737217962808185920040792905609305896113548723308639",
+      "lower_tail_bound_denominator": "1067993517960455041197510853084776057301352261178326384973520803911109862890320275011481043468288",
+      "collapse_numerator": "8979466059757834846957691199719081773644900540088321",
+      "collapse_denominator": "6582018229284824168619876730229402019930943462534319453394436096",
+      "group_failure_numerator": "56288883110827751923442388804998547435775197416673488976899454776151886977784501061727",
+      "group_failure_denominator": "1067993517960455041197510853084776057301352261178326384973520803911109862890320275011481043468288",
+      "source_threshold": "1098581730424",
+      "source_threshold_log2": 39.998779343585845,
+      "source_threshold_over_honest_energy": 32740.28689932823,
+      "norm_slack": 180.9427724429142,
+      "projection_bits_approx": 136.57304764868627,
+      "checks": {
+        "projection_failure_bound": true,
+        "honest_abort_bound": true,
+        "minimal_cap_at_fixed_moment_order": true,
+        "layer_thresholds_halve": true,
+        "terminal_threshold_above_cap": true,
+        "layer_fan_in_no_wrap": true,
+        "threshold_times_divisor_above_cap": true,
+        "source_threshold_below_modulus": true,
+        "canonical_defect_no_wrap": true
+      },
+      "geometries": [
+        {
+          "theta": 0,
+          "radix_exponents": [
+            9,
+            4,
+            4,
+            4,
+            4
+          ],
+          "radices": [
+            512,
+            16,
+            16,
+            16,
+            16
+          ],
+          "matrix_entries_V": 553152,
+          "retained_prefix_entries_S": 12023488,
+          "retained_entries_including_terminal": 12023648,
+          "forward_after_first_contributions": 517001728,
+          "verifier_extension_products_P": 10831,
+          "objective_value": 553152,
+          "layer_fan_in_no_wrap": true
+        },
+        {
+          "theta": 1,
+          "radix_exponents": [
+            13,
+            4,
+            3,
+            2,
+            3
+          ],
+          "radices": [
+            8192,
+            16,
+            8,
+            4,
+            8
+          ],
+          "matrix_entries_V": 1671152,
+          "retained_prefix_entries_S": 755424,
+          "retained_entries_including_terminal": 755584,
+          "forward_after_first_contributions": 32479104,
+          "verifier_extension_products_P": 13695,
+          "objective_value": 2426576,
+          "layer_fan_in_no_wrap": true
+        },
+        {
+          "theta": 4,
+          "radix_exponents": [
+            14,
+            4,
+            3,
+            2,
+            2
+          ],
+          "radices": [
+            16384,
+            16,
+            8,
+            4,
+            4
+          ],
+          "matrix_entries_V": 3052656,
+          "retained_prefix_entries_S": 377712,
+          "retained_entries_including_terminal": 377872,
+          "forward_after_first_contributions": 16239552,
+          "verifier_extension_products_P": 21199,
+          "objective_value": 4563504,
+          "layer_fan_in_no_wrap": true
+        }
+      ]
+    },
+    {
+      "name": "balanced",
+      "log_n": 26,
+      "n": 67108864,
+      "groups": 4,
+      "widths": [
+        43,
+        43,
+        43,
+        43,
+        40
+      ],
+      "terminal_coordinates": 160,
+      "cap_per_group": "7154513519383966",
+      "honest_abort_moment_order": 20,
+      "honest_moment_numerator": "18861418257213129818935996926155307689700054995050877319490395485353790830473532255467258497112970279182494390097106678190595900705123551801303293711245059967041015625",
+      "honest_moment_denominator": "2305843009213693952",
+      "threshold_divisor_numerator": "13025",
+      "threshold_divisor_denominator": "4",
+      "lower_tail_bound_numerator": "54831881441658979652975148376126430737217962808185920040792905609305896113548723308639",
+      "lower_tail_bound_denominator": "1067993517960455041197510853084776057301352261178326384973520803911109862890320275011481043468288",
+      "collapse_numerator": "8979466059757834846957691199719081773644900540088321",
+      "collapse_denominator": "6582018229284824168619876730229402019930943462534319453394436096",
+      "group_failure_numerator": "56288883110827751923442388804998547435775197416673488976899454776151886977784501061727",
+      "group_failure_denominator": "1067993517960455041197510853084776057301352261178326384973520803911109862890320275011481043468288",
+      "source_threshold": "2197163460848",
+      "source_threshold_log2": 40.998779343585845,
+      "source_threshold_over_honest_energy": 32740.28689932823,
+      "norm_slack": 180.9427724429142,
+      "projection_bits_approx": 136.57304764868627,
+      "checks": {
+        "projection_failure_bound": true,
+        "honest_abort_bound": true,
+        "minimal_cap_at_fixed_moment_order": true,
+        "layer_thresholds_halve": true,
+        "terminal_threshold_above_cap": true,
+        "layer_fan_in_no_wrap": true,
+        "threshold_times_divisor_above_cap": true,
+        "source_threshold_below_modulus": true,
+        "canonical_defect_no_wrap": true
+      },
+      "geometries": [
+        {
+          "theta": 0,
+          "radix_exponents": [
+            10,
+            4,
+            4,
+            4,
+            4
+          ],
+          "radices": [
+            1024,
+            16,
+            16,
+            16,
+            16
+          ],
+          "matrix_entries_V": 641216,
+          "retained_prefix_entries_S": 12023488,
+          "retained_entries_including_terminal": 12023648,
+          "forward_after_first_contributions": 517001728,
+          "verifier_extension_products_P": 11343,
+          "objective_value": 641216,
+          "layer_fan_in_no_wrap": true
+        },
+        {
+          "theta": 1,
+          "radix_exponents": [
+            13,
+            4,
+            3,
+            3,
+            3
+          ],
+          "radices": [
+            8192,
+            16,
+            8,
+            8,
+            8
+          ],
+          "matrix_entries_V": 1700736,
+          "retained_prefix_entries_S": 1509472,
+          "retained_entries_including_terminal": 1509632,
+          "forward_after_first_contributions": 64903168,
+          "verifier_extension_products_P": 14383,
+          "objective_value": 3210208,
+          "layer_fan_in_no_wrap": true
+        },
+        {
+          "theta": 4,
+          "radix_exponents": [
+            14,
+            5,
+            3,
+            2,
+            2
+          ],
+          "radices": [
+            16384,
+            32,
+            8,
+            4,
+            4
+          ],
+          "matrix_entries_V": 3170992,
+          "retained_prefix_entries_S": 729968,
+          "retained_entries_including_terminal": 730128,
+          "forward_after_first_contributions": 31386560,
+          "verifier_extension_products_P": 23951,
+          "objective_value": 6090864,
+          "layer_fan_in_no_wrap": true
+        }
+      ]
+    },
+    {
+      "name": "balanced",
+      "log_n": 27,
+      "n": 134217728,
+      "groups": 4,
+      "widths": [
+        43,
+        43,
+        43,
+        43,
+        40
+      ],
+      "terminal_coordinates": 160,
+      "cap_per_group": "14309027038767932",
+      "honest_abort_moment_order": 20,
+      "honest_moment_numerator": "18861418257213129818935996926155307689700054995050877319490395485353790830473532255467258497112970279182494390097106678190595900705123551801303293711245059967041015625",
+      "honest_moment_denominator": "2305843009213693952",
+      "threshold_divisor_numerator": "13025",
+      "threshold_divisor_denominator": "4",
+      "lower_tail_bound_numerator": "54831881441658979652975148376126430737217962808185920040792905609305896113548723308639",
+      "lower_tail_bound_denominator": "1067993517960455041197510853084776057301352261178326384973520803911109862890320275011481043468288",
+      "collapse_numerator": "8979466059757834846957691199719081773644900540088321",
+      "collapse_denominator": "6582018229284824168619876730229402019930943462534319453394436096",
+      "group_failure_numerator": "56288883110827751923442388804998547435775197416673488976899454776151886977784501061727",
+      "group_failure_denominator": "1067993517960455041197510853084776057301352261178326384973520803911109862890320275011481043468288",
+      "source_threshold": "4394326921695",
+      "source_threshold_log2": 41.99877934358552,
+      "source_threshold_over_honest_energy": 32740.28689932078,
+      "norm_slack": 180.9427724428936,
+      "projection_bits_approx": 136.57304764868627,
+      "checks": {
+        "projection_failure_bound": true,
+        "honest_abort_bound": true,
+        "minimal_cap_at_fixed_moment_order": true,
+        "layer_thresholds_halve": true,
+        "terminal_threshold_above_cap": true,
+        "layer_fan_in_no_wrap": true,
+        "threshold_times_divisor_above_cap": true,
+        "source_threshold_below_modulus": true,
+        "canonical_defect_no_wrap": true
+      },
+      "geometries": [
+        {
+          "theta": 0,
+          "radix_exponents": [
+            10,
+            4,
+            4,
+            4,
+            5
+          ],
+          "radices": [
+            1024,
+            16,
+            16,
+            16,
+            32
+          ],
+          "matrix_entries_V": 751296,
+          "retained_prefix_entries_S": 24046976,
+          "retained_entries_including_terminal": 24047136,
+          "forward_after_first_contributions": 1034003456,
+          "verifier_extension_products_P": 14095,
+          "objective_value": 751296,
+          "layer_fan_in_no_wrap": true
+        },
+        {
+          "theta": 1,
+          "radix_exponents": [
+            14,
+            4,
+            3,
+            3,
+            3
+          ],
+          "radices": [
+            16384,
+            16,
+            8,
+            8,
+            8
+          ],
+          "matrix_entries_V": 3109760,
+          "retained_prefix_entries_S": 1509472,
+          "retained_entries_including_terminal": 1509632,
+          "forward_after_first_contributions": 64903168,
+          "verifier_extension_products_P": 22575,
+          "objective_value": 4619232,
+          "layer_fan_in_no_wrap": true
+        },
+        {
+          "theta": 4,
+          "radix_exponents": [
+            15,
+            5,
+            3,
+            2,
+            2
+          ],
+          "radices": [
+            32768,
+            32,
+            8,
+            4,
+            4
+          ],
+          "matrix_entries_V": 5989040,
+          "retained_prefix_entries_S": 729968,
+          "retained_entries_including_terminal": 730128,
+          "forward_after_first_contributions": 31386560,
+          "verifier_extension_products_P": 40335,
+          "objective_value": 8908912,
+          "layer_fan_in_no_wrap": true
+        }
+      ]
+    },
+    {
+      "name": "balanced",
+      "log_n": 28,
+      "n": 268435456,
+      "groups": 4,
+      "widths": [
+        43,
+        43,
+        43,
+        43,
+        40
+      ],
+      "terminal_coordinates": 160,
+      "cap_per_group": "28618054077535863",
+      "honest_abort_moment_order": 20,
+      "honest_moment_numerator": "18861418257213129818935996926155307689700054995050877319490395485353790830473532255467258497112970279182494390097106678190595900705123551801303293711245059967041015625",
+      "honest_moment_denominator": "2305843009213693952",
+      "threshold_divisor_numerator": "13025",
+      "threshold_divisor_denominator": "4",
+      "lower_tail_bound_numerator": "54831881441658979652975148376126430737217962808185920040792905609305896113548723308639",
+      "lower_tail_bound_denominator": "1067993517960455041197510853084776057301352261178326384973520803911109862890320275011481043468288",
+      "collapse_numerator": "8979466059757834846957691199719081773644900540088321",
+      "collapse_denominator": "6582018229284824168619876730229402019930943462534319453394436096",
+      "group_failure_numerator": "56288883110827751923442388804998547435775197416673488976899454776151886977784501061727",
+      "group_failure_denominator": "1067993517960455041197510853084776057301352261178326384973520803911109862890320275011481043468288",
+      "source_threshold": "8788653843390",
+      "source_threshold_log2": 42.99877934358552,
+      "source_threshold_over_honest_energy": 32740.28689932078,
+      "norm_slack": 180.9427724428936,
+      "projection_bits_approx": 136.57304764868627,
+      "checks": {
+        "projection_failure_bound": true,
+        "honest_abort_bound": true,
+        "minimal_cap_at_fixed_moment_order": true,
+        "layer_thresholds_halve": true,
+        "terminal_threshold_above_cap": true,
+        "layer_fan_in_no_wrap": true,
+        "threshold_times_divisor_above_cap": true,
+        "source_threshold_below_modulus": true,
+        "canonical_defect_no_wrap": true
+      },
+      "geometries": [
+        {
+          "theta": 0,
+          "radix_exponents": [
+            10,
+            5,
+            4,
+            4,
+            5
+          ],
+          "radices": [
+            1024,
+            32,
+            16,
+            16,
+            32
+          ],
+          "matrix_entries_V": 869632,
+          "retained_prefix_entries_S": 46591360,
+          "retained_entries_including_terminal": 46591520,
+          "forward_after_first_contributions": 2003411968,
+          "verifier_extension_products_P": 16847,
+          "objective_value": 869632,
+          "layer_fan_in_no_wrap": true
+        },
+        {
+          "theta": 1,
+          "radix_exponents": [
+            14,
+            5,
+            3,
+            3,
+            3
+          ],
+          "radices": [
+            16384,
+            32,
+            8,
+            8,
+            8
+          ],
+          "matrix_entries_V": 3228096,
+          "retained_prefix_entries_S": 2918496,
+          "retained_entries_including_terminal": 2918656,
+          "forward_after_first_contributions": 125491200,
+          "verifier_extension_products_P": 25327,
+          "objective_value": 6146592,
+          "layer_fan_in_no_wrap": true
+        },
+        {
+          "theta": 4,
+          "radix_exponents": [
+            15,
+            5,
+            3,
+            3,
+            2
+          ],
+          "radices": [
+            32768,
+            32,
+            8,
+            8,
+            4
+          ],
+          "matrix_entries_V": 6018624,
+          "retained_prefix_entries_S": 1459248,
+          "retained_entries_including_terminal": 1459408,
+          "forward_after_first_contributions": 62745600,
+          "verifier_extension_products_P": 41023,
+          "objective_value": 11855616,
+          "layer_fan_in_no_wrap": true
+        }
+      ]
+    },
+    {
+      "name": "balanced",
+      "log_n": 29,
+      "n": 536870912,
+      "groups": 4,
+      "widths": [
+        43,
+        43,
+        43,
+        43,
+        40
+      ],
+      "terminal_coordinates": 160,
+      "cap_per_group": "57236108155071725",
+      "honest_abort_moment_order": 20,
+      "honest_moment_numerator": "18861418257213129818935996926155307689700054995050877319490395485353790830473532255467258497112970279182494390097106678190595900705123551801303293711245059967041015625",
+      "honest_moment_denominator": "2305843009213693952",
+      "threshold_divisor_numerator": "13025",
+      "threshold_divisor_denominator": "4",
+      "lower_tail_bound_numerator": "54831881441658979652975148376126430737217962808185920040792905609305896113548723308639",
+      "lower_tail_bound_denominator": "1067993517960455041197510853084776057301352261178326384973520803911109862890320275011481043468288",
+      "collapse_numerator": "8979466059757834846957691199719081773644900540088321",
+      "collapse_denominator": "6582018229284824168619876730229402019930943462534319453394436096",
+      "group_failure_numerator": "56288883110827751923442388804998547435775197416673488976899454776151886977784501061727",
+      "group_failure_denominator": "1067993517960455041197510853084776057301352261178326384973520803911109862890320275011481043468288",
+      "source_threshold": "17577307686779",
+      "source_threshold_log2": 43.99877934358543,
+      "source_threshold_over_honest_energy": 32740.28689931892,
+      "norm_slack": 180.94277244288847,
+      "projection_bits_approx": 136.57304764868627,
+      "checks": {
+        "projection_failure_bound": true,
+        "honest_abort_bound": true,
+        "minimal_cap_at_fixed_moment_order": true,
+        "layer_thresholds_halve": true,
+        "terminal_threshold_above_cap": true,
+        "layer_fan_in_no_wrap": true,
+        "threshold_times_divisor_above_cap": true,
+        "source_threshold_below_modulus": true,
+        "canonical_defect_no_wrap": true
+      },
+      "geometries": [
+        {
+          "theta": 0,
+          "radix_exponents": [
+            10,
+            5,
+            5,
+            4,
+            5
+          ],
+          "radices": [
+            1024,
+            32,
+            32,
+            16,
+            32
+          ],
+          "matrix_entries_V": 987968,
+          "retained_prefix_entries_S": 93089152,
+          "retained_entries_including_terminal": 93089312,
+          "forward_after_first_contributions": 4002817024,
+          "verifier_extension_products_P": 19599,
+          "objective_value": 987968,
+          "layer_fan_in_no_wrap": true
+        },
+        {
+          "theta": 1,
+          "radix_exponents": [
+            15,
+            5,
+            3,
+            3,
+            3
+          ],
+          "radices": [
+            32768,
+            32,
+            8,
+            8,
+            8
+          ],
+          "matrix_entries_V": 6046144,
+          "retained_prefix_entries_S": 2918496,
+          "retained_entries_including_terminal": 2918656,
+          "forward_after_first_contributions": 125491200,
+          "verifier_extension_products_P": 41711,
+          "objective_value": 8964640,
+          "layer_fan_in_no_wrap": true
+        },
+        {
+          "theta": 4,
+          "radix_exponents": [
+            16,
+            5,
+            3,
+            3,
+            2
+          ],
+          "radices": [
+            65536,
+            32,
+            8,
+            8,
+            4
+          ],
+          "matrix_entries_V": 11654720,
+          "retained_prefix_entries_S": 1459248,
+          "retained_entries_including_terminal": 1459408,
+          "forward_after_first_contributions": 62745600,
+          "verifier_extension_products_P": 73791,
+          "objective_value": 17491712,
+          "layer_fan_in_no_wrap": true
+        }
+      ]
+    },
+    {
+      "name": "balanced",
+      "log_n": 30,
+      "n": 1073741824,
+      "groups": 4,
+      "widths": [
+        43,
+        43,
+        43,
+        43,
+        40
+      ],
+      "terminal_coordinates": 160,
+      "cap_per_group": "114472216310143449",
+      "honest_abort_moment_order": 20,
+      "honest_moment_numerator": "18861418257213129818935996926155307689700054995050877319490395485353790830473532255467258497112970279182494390097106678190595900705123551801303293711245059967041015625",
+      "honest_moment_denominator": "2305843009213693952",
+      "threshold_divisor_numerator": "13025",
+      "threshold_divisor_denominator": "4",
+      "lower_tail_bound_numerator": "54831881441658979652975148376126430737217962808185920040792905609305896113548723308639",
+      "lower_tail_bound_denominator": "1067993517960455041197510853084776057301352261178326384973520803911109862890320275011481043468288",
+      "collapse_numerator": "8979466059757834846957691199719081773644900540088321",
+      "collapse_denominator": "6582018229284824168619876730229402019930943462534319453394436096",
+      "group_failure_numerator": "56288883110827751923442388804998547435775197416673488976899454776151886977784501061727",
+      "group_failure_denominator": "1067993517960455041197510853084776057301352261178326384973520803911109862890320275011481043468288",
+      "source_threshold": "35154615373557",
+      "source_threshold_log2": 44.9987793435854,
+      "source_threshold_over_honest_energy": 32740.286899317987,
+      "norm_slack": 180.94277244288588,
+      "projection_bits_approx": 136.57304764868627,
+      "checks": {
+        "projection_failure_bound": true,
+        "honest_abort_bound": true,
+        "minimal_cap_at_fixed_moment_order": true,
+        "layer_thresholds_halve": true,
+        "terminal_threshold_above_cap": true,
+        "layer_fan_in_no_wrap": true,
+        "threshold_times_divisor_above_cap": true,
+        "source_threshold_below_modulus": true,
+        "canonical_defect_no_wrap": true
+      },
+      "geometries": [
+        {
+          "theta": 0,
+          "radix_exponents": [
+            10,
+            5,
+            5,
+            5,
+            5
+          ],
+          "radices": [
+            1024,
+            32,
+            32,
+            32,
+            32
+          ],
+          "matrix_entries_V": 1106304,
+          "retained_prefix_entries_S": 186172800,
+          "retained_entries_including_terminal": 186172960,
+          "forward_after_first_contributions": 8005413888,
+          "verifier_extension_products_P": 22351,
+          "objective_value": 1106304,
+          "layer_fan_in_no_wrap": true
+        },
+        {
+          "theta": 1,
+          "radix_exponents": [
+            15,
+            5,
+            4,
+            3,
+            3
+          ],
+          "radices": [
+            32768,
+            32,
+            16,
+            8,
+            8
+          ],
+          "matrix_entries_V": 6105312,
+          "retained_prefix_entries_S": 5824608,
+          "retained_entries_including_terminal": 5824768,
+          "forward_after_first_contributions": 250454016,
+          "verifier_extension_products_P": 43087,
+          "objective_value": 11929920,
+          "layer_fan_in_no_wrap": true
+        },
+        {
+          "theta": 4,
+          "radix_exponents": [
+            16,
+            5,
+            3,
+            3,
+            3
+          ],
+          "radices": [
+            65536,
+            32,
+            8,
+            8,
+            8
+          ],
+          "matrix_entries_V": 11682240,
+          "retained_prefix_entries_S": 2918496,
+          "retained_entries_including_terminal": 2918656,
+          "forward_after_first_contributions": 125491200,
+          "verifier_extension_products_P": 74479,
+          "objective_value": 23356224,
+          "layer_fan_in_no_wrap": true
+        }
+      ]
+    },
+    {
+      "name": "balanced",
+      "log_n": 31,
+      "n": 2147483648,
+      "groups": 4,
+      "widths": [
+        43,
+        43,
+        43,
+        43,
+        40
+      ],
+      "terminal_coordinates": 160,
+      "cap_per_group": "228944432620286897",
+      "honest_abort_moment_order": 20,
+      "honest_moment_numerator": "18861418257213129818935996926155307689700054995050877319490395485353790830473532255467258497112970279182494390097106678190595900705123551801303293711245059967041015625",
+      "honest_moment_denominator": "2305843009213693952",
+      "threshold_divisor_numerator": "13025",
+      "threshold_divisor_denominator": "4",
+      "lower_tail_bound_numerator": "54831881441658979652975148376126430737217962808185920040792905609305896113548723308639",
+      "lower_tail_bound_denominator": "1067993517960455041197510853084776057301352261178326384973520803911109862890320275011481043468288",
+      "collapse_numerator": "8979466059757834846957691199719081773644900540088321",
+      "collapse_denominator": "6582018229284824168619876730229402019930943462534319453394436096",
+      "group_failure_numerator": "56288883110827751923442388804998547435775197416673488976899454776151886977784501061727",
+      "group_failure_denominator": "1067993517960455041197510853084776057301352261178326384973520803911109862890320275011481043468288",
+      "source_threshold": "70309230747114",
+      "source_threshold_log2": 45.9987793435854,
+      "source_threshold_over_honest_energy": 32740.286899317987,
+      "norm_slack": 180.94277244288588,
+      "projection_bits_approx": 136.57304764868627,
+      "checks": {
+        "projection_failure_bound": true,
+        "honest_abort_bound": true,
+        "minimal_cap_at_fixed_moment_order": true,
+        "layer_thresholds_halve": true,
+        "terminal_threshold_above_cap": true,
+        "layer_fan_in_no_wrap": true,
+        "threshold_times_divisor_above_cap": true,
+        "source_threshold_below_modulus": true,
+        "canonical_defect_no_wrap": true
+      },
+      "geometries": [
+        {
+          "theta": 0,
+          "radix_exponents": [
+            11,
+            5,
+            5,
+            5,
+            5
+          ],
+          "radices": [
+            2048,
+            32,
+            32,
+            32,
+            32
+          ],
+          "matrix_entries_V": 1282432,
+          "retained_prefix_entries_S": 186172800,
+          "retained_entries_including_terminal": 186172960,
+          "forward_after_first_contributions": 8005413888,
+          "verifier_extension_products_P": 23375,
+          "objective_value": 1282432,
+          "layer_fan_in_no_wrap": true
+        },
+        {
+          "theta": 1,
+          "radix_exponents": [
+            16,
+            5,
+            4,
+            3,
+            3
+          ],
+          "radices": [
+            65536,
+            32,
+            16,
+            8,
+            8
+          ],
+          "matrix_entries_V": 11741408,
+          "retained_prefix_entries_S": 5824608,
+          "retained_entries_including_terminal": 5824768,
+          "forward_after_first_contributions": 250454016,
+          "verifier_extension_products_P": 75855,
+          "objective_value": 17566016,
+          "layer_fan_in_no_wrap": true
+        },
+        {
+          "theta": 4,
+          "radix_exponents": [
+            17,
+            5,
+            3,
+            3,
+            3
+          ],
+          "radices": [
+            131072,
+            32,
+            8,
+            8,
+            8
+          ],
+          "matrix_entries_V": 22954432,
+          "retained_prefix_entries_S": 2918496,
+          "retained_entries_including_terminal": 2918656,
+          "forward_after_first_contributions": 125491200,
+          "verifier_extension_products_P": 140015,
+          "objective_value": 34628416,
+          "layer_fan_in_no_wrap": true
+        }
+      ]
+    },
+    {
+      "name": "balanced",
+      "log_n": 32,
+      "n": 4294967296,
+      "groups": 4,
+      "widths": [
+        43,
+        43,
+        43,
+        43,
+        40
+      ],
+      "terminal_coordinates": 160,
+      "cap_per_group": "457888865240573794",
+      "honest_abort_moment_order": 20,
+      "honest_moment_numerator": "18861418257213129818935996926155307689700054995050877319490395485353790830473532255467258497112970279182494390097106678190595900705123551801303293711245059967041015625",
+      "honest_moment_denominator": "2305843009213693952",
+      "threshold_divisor_numerator": "13025",
+      "threshold_divisor_denominator": "4",
+      "lower_tail_bound_numerator": "54831881441658979652975148376126430737217962808185920040792905609305896113548723308639",
+      "lower_tail_bound_denominator": "1067993517960455041197510853084776057301352261178326384973520803911109862890320275011481043468288",
+      "collapse_numerator": "8979466059757834846957691199719081773644900540088321",
+      "collapse_denominator": "6582018229284824168619876730229402019930943462534319453394436096",
+      "group_failure_numerator": "56288883110827751923442388804998547435775197416673488976899454776151886977784501061727",
+      "group_failure_denominator": "1067993517960455041197510853084776057301352261178326384973520803911109862890320275011481043468288",
+      "source_threshold": "140618461494227",
+      "source_threshold_log2": 46.99877934358538,
+      "source_threshold_over_honest_energy": 32740.286899317754,
+      "norm_slack": 180.94277244288526,
+      "projection_bits_approx": 136.57304764868627,
+      "checks": {
+        "projection_failure_bound": true,
+        "honest_abort_bound": true,
+        "minimal_cap_at_fixed_moment_order": true,
+        "layer_thresholds_halve": true,
+        "terminal_threshold_above_cap": true,
+        "layer_fan_in_no_wrap": true,
+        "threshold_times_divisor_above_cap": true,
+        "source_threshold_below_modulus": true,
+        "canonical_defect_no_wrap": true
+      },
+      "geometries": [
+        {
+          "theta": 0,
+          "radix_exponents": [
+            11,
+            5,
+            5,
+            5,
+            6
+          ],
+          "radices": [
+            2048,
+            32,
+            32,
+            32,
+            64
+          ],
+          "matrix_entries_V": 1502592,
+          "retained_prefix_entries_S": 372345600,
+          "retained_entries_including_terminal": 372345760,
+          "forward_after_first_contributions": 16010827776,
+          "verifier_extension_products_P": 24986,
+          "objective_value": 1502592,
+          "layer_fan_in_no_wrap": true
+        },
+        {
+          "theta": 1,
+          "radix_exponents": [
+            16,
+            6,
+            4,
+            3,
+            3
+          ],
+          "radices": [
+            65536,
+            64,
+            16,
+            8,
+            8
+          ],
+          "matrix_entries_V": 11978080,
+          "retained_prefix_entries_S": 11460704,
+          "retained_entries_including_terminal": 11460864,
+          "forward_after_first_contributions": 492806144,
+          "verifier_extension_products_P": 77982,
+          "objective_value": 23438784,
+          "layer_fan_in_no_wrap": true
+        },
+        {
+          "theta": 4,
+          "radix_exponents": [
+            17,
+            6,
+            3,
+            3,
+            3
+          ],
+          "radices": [
+            131072,
+            64,
+            8,
+            8,
+            8
+          ],
+          "matrix_entries_V": 23191104,
+          "retained_prefix_entries_S": 5736544,
+          "retained_entries_including_terminal": 5736704,
+          "forward_after_first_contributions": 246667264,
+          "verifier_extension_products_P": 142142,
+          "objective_value": 46137280,
+          "layer_fan_in_no_wrap": true
+        }
+      ]
+    },
+    {
+      "name": "balanced",
+      "log_n": 33,
+      "n": 8589934592,
+      "groups": 4,
+      "widths": [
+        43,
+        43,
+        43,
+        43,
+        40
+      ],
+      "terminal_coordinates": 160,
+      "cap_per_group": "915777730481147587",
+      "honest_abort_moment_order": 20,
+      "honest_moment_numerator": "18861418257213129818935996926155307689700054995050877319490395485353790830473532255467258497112970279182494390097106678190595900705123551801303293711245059967041015625",
+      "honest_moment_denominator": "2305843009213693952",
+      "threshold_divisor_numerator": "13025",
+      "threshold_divisor_denominator": "4",
+      "lower_tail_bound_numerator": "54831881441658979652975148376126430737217962808185920040792905609305896113548723308639",
+      "lower_tail_bound_denominator": "1067993517960455041197510853084776057301352261178326384973520803911109862890320275011481043468288",
+      "collapse_numerator": "8979466059757834846957691199719081773644900540088321",
+      "collapse_denominator": "6582018229284824168619876730229402019930943462534319453394436096",
+      "group_failure_numerator": "56288883110827751923442388804998547435775197416673488976899454776151886977784501061727",
+      "group_failure_denominator": "1067993517960455041197510853084776057301352261178326384973520803911109862890320275011481043468288",
+      "source_threshold": "281236922988453",
+      "source_threshold_log2": 47.998779343585376,
+      "source_threshold_over_honest_energy": 32740.286899317638,
+      "norm_slack": 180.94277244288492,
+      "projection_bits_approx": 136.57304764868627,
+      "checks": {
+        "projection_failure_bound": true,
+        "honest_abort_bound": true,
+        "minimal_cap_at_fixed_moment_order": true,
+        "layer_thresholds_halve": true,
+        "terminal_threshold_above_cap": true,
+        "layer_fan_in_no_wrap": true,
+        "threshold_times_divisor_above_cap": true,
+        "source_threshold_below_modulus": true,
+        "canonical_defect_no_wrap": true
+      },
+      "geometries": [
+        {
+          "theta": 0,
+          "radix_exponents": [
+            11,
+            6,
+            5,
+            5,
+            6
+          ],
+          "radices": [
+            2048,
+            64,
+            32,
+            32,
+            64
+          ],
+          "matrix_entries_V": 1739264,
+          "retained_prefix_entries_S": 733055744,
+          "retained_entries_including_terminal": 733055904,
+          "forward_after_first_contributions": 31521363968,
+          "verifier_extension_products_P": 27113,
+          "objective_value": 1739264,
+          "layer_fan_in_no_wrap": true
+        },
+        {
+          "theta": 1,
+          "radix_exponents": [
+            17,
+            6,
+            4,
+            3,
+            3
+          ],
+          "radices": [
+            131072,
+            64,
+            16,
+            8,
+            8
+          ],
+          "matrix_entries_V": 23250272,
+          "retained_prefix_entries_S": 11460704,
+          "retained_entries_including_terminal": 11460864,
+          "forward_after_first_contributions": 492806144,
+          "verifier_extension_products_P": 143518,
+          "objective_value": 34710976,
+          "layer_fan_in_no_wrap": true
+        },
+        {
+          "theta": 4,
+          "radix_exponents": [
+            18,
+            6,
+            3,
+            3,
+            3
+          ],
+          "radices": [
+            262144,
+            64,
+            8,
+            8,
+            8
+          ],
+          "matrix_entries_V": 45735488,
+          "retained_prefix_entries_S": 5736544,
+          "retained_entries_including_terminal": 5736704,
+          "forward_after_first_contributions": 246667264,
+          "verifier_extension_products_P": 273214,
+          "objective_value": 68681664,
+          "layer_fan_in_no_wrap": true
+        }
+      ]
+    },
+    {
+      "name": "verifier",
+      "log_n": 20,
+      "n": 1048576,
+      "groups": 5,
+      "widths": [
+        35,
+        35,
+        35,
+        32
+      ],
+      "terminal_coordinates": 160,
+      "cap_per_group": "2064350091318",
+      "honest_abort_moment_order": 21,
+      "honest_moment_numerator": "301218876281664310846523245046723192172818994797168363209246446970908265015583770997526394759548684858500089945466673374176025390625",
+      "honest_moment_denominator": "1099511627776",
+      "threshold_divisor_numerator": "213145837515447664168319180416345469228021448456296066200237277265155499959692658183339104888683925782718441548775362761708213172604041059502739728946871147291133133905605157915999487590673325182996267623455507942568874336389584201812523146191404321523437077148931709153426999904038882437250187605258167875975001588489891333405186043810196898555885417401963677851187979842728773505395827386467527521231996315137108773361040172607512222439006557091239451239369382840409311217467321674510626999629021952379595131423315455079289263349819098306793118669686704040769638098146271434765367225834672377667134232354107661546769780631265822603835674371645725935762372478259033879895444429273912138260009836801158709524993303218825743209909143157000320473576712856223930794196736438105083576249812475672109895557314361689512535802163355457470240717494717041903816333682222910166120361915655093953239803904127768515043347230839577691029923208120718505531891567536916423854882640984959186263906458081147398865846414163042680002949980251856901124771942989093199924050297629810252547518492984218904109732565086836602795001816750152876026391587665180103474129058851093746093587300199358860761159199097830256998458104886760953091577891425577441036075362181174608726156495445720681024838553545441895621437011747634003386388543905015474299875607087663866602714885781575691871393720855135709343944793565800093225577098497660322281226081913607208348353879249355618351497326189054248684314849117014221017454506986136640969156419885076173760325050946852917222496464673",
+      "threshold_divisor_denominator": "6007970311177464399593053377393092789519040313920906478274001054376438955780064786436506915359139851848751592380062434656128045220390533560030622036902777239174093763071503037240861837822833492492949164080677447758537004594076278337349131603119783669637745357773063360862965613063819825095212997834689723550502107245144446984007416542923780801007351473039820459592446938552791665595986438966489665598373601412615261325064676112813683911206349137698850059186518524272198317082679297054001323628532623348424448475564693063006306207546440236296699456971289848191080875531625394251200217448195742202739514027157006454526167667709143260148080530872190163681906718518245085016843170513012534380063193087422920719540951439752422821967751215272341617520765834785952652995848030852353104939113582850309241602438007762451052149963003703105351014801237252269804979151251796236118220480543568258095500427784433103662784674926162582140270376273380760442227459464896807284164859183621223368672550698666866307163971123382709873762399561858388610414896797080260833959654635476235994256713673875003759557110393608184822979621213645918758695948628991875483187631644794171910025584651618601047603055024070071089961148476720491645751287825422317360852300274785890249401791901942646831698190015422761601092056219622440379176225266586609227030858387004150020032088969743492642207904917009322376701710089591371559799624853057153668478870631589370438677580311030064047534766688610960363319824351269745916630955905960334973206131903928584603378903244627568148644626432",
+      "lower_tail_bound_numerator": "248408827182748040567981495502185573474498196773624497281646609483115",
+      "lower_tail_bound_denominator": "115792089237316195423570985008687907853269984665640564039457584007913129639936",
+      "collapse_numerator": "55776626406057596946041052069887",
+      "collapse_denominator": "174224571863520493293247799005065324265472",
+      "group_failure_numerator": "285478753847432017991103747684228975367888557925860626093319806174571",
+      "group_failure_denominator": "115792089237316195423570985008687907853269984665640564039457584007913129639936",
+      "source_threshold": "58188112915",
+      "source_threshold_log2": 35.760005408018074,
+      "source_threshold_over_honest_energy": 55492.50880718231,
+      "norm_slack": 235.56848007995958,
+      "projection_bits_approx": 142.9775308380185,
+      "checks": {
+        "projection_failure_bound": true,
+        "honest_abort_bound": true,
+        "minimal_cap_at_fixed_moment_order": true,
+        "layer_thresholds_halve": true,
+        "terminal_threshold_above_cap": true,
+        "layer_fan_in_no_wrap": true,
+        "threshold_times_divisor_above_cap": true,
+        "source_threshold_below_modulus": true,
+        "canonical_defect_no_wrap": true
+      },
+      "geometries": [
+        {
+          "theta": 0,
+          "radix_exponents": [
+            9,
+            4,
+            3,
+            4
+          ],
+          "radices": [
+            512,
+            16,
+            8,
+            16
+          ],
+          "matrix_entries_V": 326200,
+          "retained_prefix_entries_S": 383600,
+          "retained_entries_including_terminal": 383760,
+          "forward_after_first_contributions": 13417600,
+          "verifier_extension_products_P": 6986,
+          "objective_value": 326200,
+          "layer_fan_in_no_wrap": true
+        },
+        {
+          "theta": 1,
+          "radix_exponents": [
+            10,
+            4,
+            3,
+            3
+          ],
+          "radices": [
+            1024,
+            16,
+            8,
+            8
+          ],
+          "matrix_entries_V": 371000,
+          "retained_prefix_entries_S": 191800,
+          "retained_entries_including_terminal": 191960,
+          "forward_after_first_contributions": 6708800,
+          "verifier_extension_products_P": 6098,
+          "objective_value": 562800,
+          "layer_fan_in_no_wrap": true
+        },
+        {
+          "theta": 4,
+          "radix_exponents": [
+            11,
+            3,
+            3,
+            3
+          ],
+          "radices": [
+            2048,
+            8,
+            8,
+            8
+          ],
+          "matrix_entries_V": 501200,
+          "retained_prefix_entries_S": 102200,
+          "retained_entries_including_terminal": 102360,
+          "forward_after_first_contributions": 3572800,
+          "verifier_extension_products_P": 5722,
+          "objective_value": 910000,
+          "layer_fan_in_no_wrap": true
+        }
+      ]
+    },
+    {
+      "name": "verifier",
+      "log_n": 21,
+      "n": 2097152,
+      "groups": 5,
+      "widths": [
+        35,
+        35,
+        35,
+        32
+      ],
+      "terminal_coordinates": 160,
+      "cap_per_group": "4128700182635",
+      "honest_abort_moment_order": 21,
+      "honest_moment_numerator": "301218876281664310846523245046723192172818994797168363209246446970908265015583770997526394759548684858500089945466673374176025390625",
+      "honest_moment_denominator": "1099511627776",
+      "threshold_divisor_numerator": "213145837515447664168319180416345469228021448456296066200237277265155499959692658183339104888683925782718441548775362761708213172604041059502739728946871147291133133905605157915999487590673325182996267623455507942568874336389584201812523146191404321523437077148931709153426999904038882437250187605258167875975001588489891333405186043810196898555885417401963677851187979842728773505395827386467527521231996315137108773361040172607512222439006557091239451239369382840409311217467321674510626999629021952379595131423315455079289263349819098306793118669686704040769638098146271434765367225834672377667134232354107661546769780631265822603835674371645725935762372478259033879895444429273912138260009836801158709524993303218825743209909143157000320473576712856223930794196736438105083576249812475672109895557314361689512535802163355457470240717494717041903816333682222910166120361915655093953239803904127768515043347230839577691029923208120718505531891567536916423854882640984959186263906458081147398865846414163042680002949980251856901124771942989093199924050297629810252547518492984218904109732565086836602795001816750152876026391587665180103474129058851093746093587300199358860761159199097830256998458104886760953091577891425577441036075362181174608726156495445720681024838553545441895621437011747634003386388543905015474299875607087663866602714885781575691871393720855135709343944793565800093225577098497660322281226081913607208348353879249355618351497326189054248684314849117014221017454506986136640969156419885076173760325050946852917222496464673",
+      "threshold_divisor_denominator": "6007970311177464399593053377393092789519040313920906478274001054376438955780064786436506915359139851848751592380062434656128045220390533560030622036902777239174093763071503037240861837822833492492949164080677447758537004594076278337349131603119783669637745357773063360862965613063819825095212997834689723550502107245144446984007416542923780801007351473039820459592446938552791665595986438966489665598373601412615261325064676112813683911206349137698850059186518524272198317082679297054001323628532623348424448475564693063006306207546440236296699456971289848191080875531625394251200217448195742202739514027157006454526167667709143260148080530872190163681906718518245085016843170513012534380063193087422920719540951439752422821967751215272341617520765834785952652995848030852353104939113582850309241602438007762451052149963003703105351014801237252269804979151251796236118220480543568258095500427784433103662784674926162582140270376273380760442227459464896807284164859183621223368672550698666866307163971123382709873762399561858388610414896797080260833959654635476235994256713673875003759557110393608184822979621213645918758695948628991875483187631644794171910025584651618601047603055024070071089961148476720491645751287825422317360852300274785890249401791901942646831698190015422761601092056219622440379176225266586609227030858387004150020032088969743492642207904917009322376701710089591371559799624853057153668478870631589370438677580311030064047534766688610960363319824351269745916630955905960334973206131903928584603378903244627568148644626432",
+      "lower_tail_bound_numerator": "248408827182748040567981495502185573474498196773624497281646609483115",
+      "lower_tail_bound_denominator": "115792089237316195423570985008687907853269984665640564039457584007913129639936",
+      "collapse_numerator": "55776626406057596946041052069887",
+      "collapse_denominator": "174224571863520493293247799005065324265472",
+      "group_failure_numerator": "285478753847432017991103747684228975367888557925860626093319806174571",
+      "group_failure_denominator": "115792089237316195423570985008687907853269984665640564039457584007913129639936",
+      "source_threshold": "116376225829",
+      "source_threshold_log2": 36.76000540800568,
+      "source_threshold_over_honest_energy": 55492.508806705475,
+      "norm_slack": 235.5684800789475,
+      "projection_bits_approx": 142.9775308380185,
+      "checks": {
+        "projection_failure_bound": true,
+        "honest_abort_bound": true,
+        "minimal_cap_at_fixed_moment_order": true,
+        "layer_thresholds_halve": true,
+        "terminal_threshold_above_cap": true,
+        "layer_fan_in_no_wrap": true,
+        "threshold_times_divisor_above_cap": true,
+        "source_threshold_below_modulus": true,
+        "canonical_defect_no_wrap": true
+      },
+      "geometries": [
+        {
+          "theta": 0,
+          "radix_exponents": [
+            9,
+            4,
+            4,
+            4
+          ],
+          "radices": [
+            512,
+            16,
+            16,
+            16
+          ],
+          "matrix_entries_V": 375200,
+          "retained_prefix_entries_S": 764400,
+          "retained_entries_including_terminal": 764560,
+          "forward_after_first_contributions": 26745600,
+          "verifier_extension_products_P": 8386,
+          "objective_value": 375200,
+          "layer_fan_in_no_wrap": true
+        },
+        {
+          "theta": 1,
+          "radix_exponents": [
+            11,
+            4,
+            3,
+            3
+          ],
+          "radices": [
+            2048,
+            16,
+            8,
+            8
+          ],
+          "matrix_entries_V": 550200,
+          "retained_prefix_entries_S": 191800,
+          "retained_entries_including_terminal": 191960,
+          "forward_after_first_contributions": 6708800,
+          "verifier_extension_products_P": 7122,
+          "objective_value": 742000,
+          "layer_fan_in_no_wrap": true
+        },
+        {
+          "theta": 4,
+          "radix_exponents": [
+            12,
+            3,
+            3,
+            3
+          ],
+          "radices": [
+            4096,
+            8,
+            8,
+            8
+          ],
+          "matrix_entries_V": 859600,
+          "retained_prefix_entries_S": 102200,
+          "retained_entries_including_terminal": 102360,
+          "forward_after_first_contributions": 3572800,
+          "verifier_extension_products_P": 7770,
+          "objective_value": 1268400,
+          "layer_fan_in_no_wrap": true
+        }
+      ]
+    },
+    {
+      "name": "verifier",
+      "log_n": 22,
+      "n": 4194304,
+      "groups": 5,
+      "widths": [
+        35,
+        35,
+        35,
+        32
+      ],
+      "terminal_coordinates": 160,
+      "cap_per_group": "8257400365269",
+      "honest_abort_moment_order": 21,
+      "honest_moment_numerator": "301218876281664310846523245046723192172818994797168363209246446970908265015583770997526394759548684858500089945466673374176025390625",
+      "honest_moment_denominator": "1099511627776",
+      "threshold_divisor_numerator": "213145837515447664168319180416345469228021448456296066200237277265155499959692658183339104888683925782718441548775362761708213172604041059502739728946871147291133133905605157915999487590673325182996267623455507942568874336389584201812523146191404321523437077148931709153426999904038882437250187605258167875975001588489891333405186043810196898555885417401963677851187979842728773505395827386467527521231996315137108773361040172607512222439006557091239451239369382840409311217467321674510626999629021952379595131423315455079289263349819098306793118669686704040769638098146271434765367225834672377667134232354107661546769780631265822603835674371645725935762372478259033879895444429273912138260009836801158709524993303218825743209909143157000320473576712856223930794196736438105083576249812475672109895557314361689512535802163355457470240717494717041903816333682222910166120361915655093953239803904127768515043347230839577691029923208120718505531891567536916423854882640984959186263906458081147398865846414163042680002949980251856901124771942989093199924050297629810252547518492984218904109732565086836602795001816750152876026391587665180103474129058851093746093587300199358860761159199097830256998458104886760953091577891425577441036075362181174608726156495445720681024838553545441895621437011747634003386388543905015474299875607087663866602714885781575691871393720855135709343944793565800093225577098497660322281226081913607208348353879249355618351497326189054248684314849117014221017454506986136640969156419885076173760325050946852917222496464673",
+      "threshold_divisor_denominator": "6007970311177464399593053377393092789519040313920906478274001054376438955780064786436506915359139851848751592380062434656128045220390533560030622036902777239174093763071503037240861837822833492492949164080677447758537004594076278337349131603119783669637745357773063360862965613063819825095212997834689723550502107245144446984007416542923780801007351473039820459592446938552791665595986438966489665598373601412615261325064676112813683911206349137698850059186518524272198317082679297054001323628532623348424448475564693063006306207546440236296699456971289848191080875531625394251200217448195742202739514027157006454526167667709143260148080530872190163681906718518245085016843170513012534380063193087422920719540951439752422821967751215272341617520765834785952652995848030852353104939113582850309241602438007762451052149963003703105351014801237252269804979151251796236118220480543568258095500427784433103662784674926162582140270376273380760442227459464896807284164859183621223368672550698666866307163971123382709873762399561858388610414896797080260833959654635476235994256713673875003759557110393608184822979621213645918758695948628991875483187631644794171910025584651618601047603055024070071089961148476720491645751287825422317360852300274785890249401791901942646831698190015422761601092056219622440379176225266586609227030858387004150020032088969743492642207904917009322376701710089591371559799624853057153668478870631589370438677580311030064047534766688610960363319824351269745916630955905960334973206131903928584603378903244627568148644626432",
+      "lower_tail_bound_numerator": "248408827182748040567981495502185573474498196773624497281646609483115",
+      "lower_tail_bound_denominator": "115792089237316195423570985008687907853269984665640564039457584007913129639936",
+      "collapse_numerator": "55776626406057596946041052069887",
+      "collapse_denominator": "174224571863520493293247799005065324265472",
+      "group_failure_numerator": "285478753847432017991103747684228975367888557925860626093319806174571",
+      "group_failure_denominator": "115792089237316195423570985008687907853269984665640564039457584007913129639936",
+      "source_threshold": "232752451657",
+      "source_threshold_log2": 37.76000540799948,
+      "source_threshold_over_honest_energy": 55492.508806467056,
+      "norm_slack": 235.56848007844144,
+      "projection_bits_approx": 142.9775308380185,
+      "checks": {
+        "projection_failure_bound": true,
+        "honest_abort_bound": true,
+        "minimal_cap_at_fixed_moment_order": true,
+        "layer_thresholds_halve": true,
+        "terminal_threshold_above_cap": true,
+        "layer_fan_in_no_wrap": true,
+        "threshold_times_divisor_above_cap": true,
+        "source_threshold_below_modulus": true,
+        "canonical_defect_no_wrap": true
+      },
+      "geometries": [
+        {
+          "theta": 0,
+          "radix_exponents": [
+            10,
+            4,
+            4,
+            4
+          ],
+          "radices": [
+            1024,
+            16,
+            16,
+            16
+          ],
+          "matrix_entries_V": 464800,
+          "retained_prefix_entries_S": 764400,
+          "retained_entries_including_terminal": 764560,
+          "forward_after_first_contributions": 26745600,
+          "verifier_extension_products_P": 8898,
+          "objective_value": 464800,
+          "layer_fan_in_no_wrap": true
+        },
+        {
+          "theta": 1,
+          "radix_exponents": [
+            11,
+            4,
+            3,
+            4
+          ],
+          "radices": [
+            2048,
+            16,
+            8,
+            16
+          ],
+          "matrix_entries_V": 595000,
+          "retained_prefix_entries_S": 383600,
+          "retained_entries_including_terminal": 383760,
+          "forward_after_first_contributions": 13417600,
+          "verifier_extension_products_P": 8522,
+          "objective_value": 978600,
+          "layer_fan_in_no_wrap": true
+        },
+        {
+          "theta": 4,
+          "radix_exponents": [
+            12,
+            4,
+            3,
+            3
+          ],
+          "radices": [
+            4096,
+            16,
+            8,
+            8
+          ],
+          "matrix_entries_V": 908600,
+          "retained_prefix_entries_S": 191800,
+          "retained_entries_including_terminal": 191960,
+          "forward_after_first_contributions": 6708800,
+          "verifier_extension_products_P": 9170,
+          "objective_value": 1675800,
+          "layer_fan_in_no_wrap": true
+        }
+      ]
+    },
+    {
+      "name": "verifier",
+      "log_n": 23,
+      "n": 8388608,
+      "groups": 5,
+      "widths": [
+        35,
+        35,
+        35,
+        32
+      ],
+      "terminal_coordinates": 160,
+      "cap_per_group": "16514800730538",
+      "honest_abort_moment_order": 21,
+      "honest_moment_numerator": "301218876281664310846523245046723192172818994797168363209246446970908265015583770997526394759548684858500089945466673374176025390625",
+      "honest_moment_denominator": "1099511627776",
+      "threshold_divisor_numerator": "213145837515447664168319180416345469228021448456296066200237277265155499959692658183339104888683925782718441548775362761708213172604041059502739728946871147291133133905605157915999487590673325182996267623455507942568874336389584201812523146191404321523437077148931709153426999904038882437250187605258167875975001588489891333405186043810196898555885417401963677851187979842728773505395827386467527521231996315137108773361040172607512222439006557091239451239369382840409311217467321674510626999629021952379595131423315455079289263349819098306793118669686704040769638098146271434765367225834672377667134232354107661546769780631265822603835674371645725935762372478259033879895444429273912138260009836801158709524993303218825743209909143157000320473576712856223930794196736438105083576249812475672109895557314361689512535802163355457470240717494717041903816333682222910166120361915655093953239803904127768515043347230839577691029923208120718505531891567536916423854882640984959186263906458081147398865846414163042680002949980251856901124771942989093199924050297629810252547518492984218904109732565086836602795001816750152876026391587665180103474129058851093746093587300199358860761159199097830256998458104886760953091577891425577441036075362181174608726156495445720681024838553545441895621437011747634003386388543905015474299875607087663866602714885781575691871393720855135709343944793565800093225577098497660322281226081913607208348353879249355618351497326189054248684314849117014221017454506986136640969156419885076173760325050946852917222496464673",
+      "threshold_divisor_denominator": "6007970311177464399593053377393092789519040313920906478274001054376438955780064786436506915359139851848751592380062434656128045220390533560030622036902777239174093763071503037240861837822833492492949164080677447758537004594076278337349131603119783669637745357773063360862965613063819825095212997834689723550502107245144446984007416542923780801007351473039820459592446938552791665595986438966489665598373601412615261325064676112813683911206349137698850059186518524272198317082679297054001323628532623348424448475564693063006306207546440236296699456971289848191080875531625394251200217448195742202739514027157006454526167667709143260148080530872190163681906718518245085016843170513012534380063193087422920719540951439752422821967751215272341617520765834785952652995848030852353104939113582850309241602438007762451052149963003703105351014801237252269804979151251796236118220480543568258095500427784433103662784674926162582140270376273380760442227459464896807284164859183621223368672550698666866307163971123382709873762399561858388610414896797080260833959654635476235994256713673875003759557110393608184822979621213645918758695948628991875483187631644794171910025584651618601047603055024070071089961148476720491645751287825422317360852300274785890249401791901942646831698190015422761601092056219622440379176225266586609227030858387004150020032088969743492642207904917009322376701710089591371559799624853057153668478870631589370438677580311030064047534766688610960363319824351269745916630955905960334973206131903928584603378903244627568148644626432",
+      "lower_tail_bound_numerator": "248408827182748040567981495502185573474498196773624497281646609483115",
+      "lower_tail_bound_denominator": "115792089237316195423570985008687907853269984665640564039457584007913129639936",
+      "collapse_numerator": "55776626406057596946041052069887",
+      "collapse_denominator": "174224571863520493293247799005065324265472",
+      "group_failure_numerator": "285478753847432017991103747684228975367888557925860626093319806174571",
+      "group_failure_denominator": "115792089237316195423570985008687907853269984665640564039457584007913129639936",
+      "source_threshold": "465504903313",
+      "source_threshold_log2": 38.76000540799638,
+      "source_threshold_over_honest_energy": 55492.50880634785,
+      "norm_slack": 235.5684800781884,
+      "projection_bits_approx": 142.9775308380185,
+      "checks": {
+        "projection_failure_bound": true,
+        "honest_abort_bound": true,
+        "minimal_cap_at_fixed_moment_order": true,
+        "layer_thresholds_halve": true,
+        "terminal_threshold_above_cap": true,
+        "layer_fan_in_no_wrap": true,
+        "threshold_times_divisor_above_cap": true,
+        "source_threshold_below_modulus": true,
+        "canonical_defect_no_wrap": true
+      },
+      "geometries": [
+        {
+          "theta": 0,
+          "radix_exponents": [
+            10,
+            4,
+            4,
+            5
+          ],
+          "radices": [
+            1024,
+            16,
+            16,
+            32
+          ],
+          "matrix_entries_V": 554400,
+          "retained_prefix_entries_S": 1528800,
+          "retained_entries_including_terminal": 1528960,
+          "forward_after_first_contributions": 53491200,
+          "verifier_extension_products_P": 11698,
+          "objective_value": 554400,
+          "layer_fan_in_no_wrap": true
+        },
+        {
+          "theta": 1,
+          "radix_exponents": [
+            12,
+            4,
+            3,
+            4
+          ],
+          "radices": [
+            4096,
+            16,
+            8,
+            16
+          ],
+          "matrix_entries_V": 953400,
+          "retained_prefix_entries_S": 383600,
+          "retained_entries_including_terminal": 383760,
+          "forward_after_first_contributions": 13417600,
+          "verifier_extension_products_P": 10570,
+          "objective_value": 1337000,
+          "layer_fan_in_no_wrap": true
+        },
+        {
+          "theta": 4,
+          "radix_exponents": [
+            13,
+            4,
+            3,
+            3
+          ],
+          "radices": [
+            8192,
+            16,
+            8,
+            8
+          ],
+          "matrix_entries_V": 1625400,
+          "retained_prefix_entries_S": 191800,
+          "retained_entries_including_terminal": 191960,
+          "forward_after_first_contributions": 6708800,
+          "verifier_extension_products_P": 13266,
+          "objective_value": 2392600,
+          "layer_fan_in_no_wrap": true
+        }
+      ]
+    },
+    {
+      "name": "verifier",
+      "log_n": 24,
+      "n": 16777216,
+      "groups": 5,
+      "widths": [
+        35,
+        35,
+        35,
+        32
+      ],
+      "terminal_coordinates": 160,
+      "cap_per_group": "33029601461076",
+      "honest_abort_moment_order": 21,
+      "honest_moment_numerator": "301218876281664310846523245046723192172818994797168363209246446970908265015583770997526394759548684858500089945466673374176025390625",
+      "honest_moment_denominator": "1099511627776",
+      "threshold_divisor_numerator": "213145837515447664168319180416345469228021448456296066200237277265155499959692658183339104888683925782718441548775362761708213172604041059502739728946871147291133133905605157915999487590673325182996267623455507942568874336389584201812523146191404321523437077148931709153426999904038882437250187605258167875975001588489891333405186043810196898555885417401963677851187979842728773505395827386467527521231996315137108773361040172607512222439006557091239451239369382840409311217467321674510626999629021952379595131423315455079289263349819098306793118669686704040769638098146271434765367225834672377667134232354107661546769780631265822603835674371645725935762372478259033879895444429273912138260009836801158709524993303218825743209909143157000320473576712856223930794196736438105083576249812475672109895557314361689512535802163355457470240717494717041903816333682222910166120361915655093953239803904127768515043347230839577691029923208120718505531891567536916423854882640984959186263906458081147398865846414163042680002949980251856901124771942989093199924050297629810252547518492984218904109732565086836602795001816750152876026391587665180103474129058851093746093587300199358860761159199097830256998458104886760953091577891425577441036075362181174608726156495445720681024838553545441895621437011747634003386388543905015474299875607087663866602714885781575691871393720855135709343944793565800093225577098497660322281226081913607208348353879249355618351497326189054248684314849117014221017454506986136640969156419885076173760325050946852917222496464673",
+      "threshold_divisor_denominator": "6007970311177464399593053377393092789519040313920906478274001054376438955780064786436506915359139851848751592380062434656128045220390533560030622036902777239174093763071503037240861837822833492492949164080677447758537004594076278337349131603119783669637745357773063360862965613063819825095212997834689723550502107245144446984007416542923780801007351473039820459592446938552791665595986438966489665598373601412615261325064676112813683911206349137698850059186518524272198317082679297054001323628532623348424448475564693063006306207546440236296699456971289848191080875531625394251200217448195742202739514027157006454526167667709143260148080530872190163681906718518245085016843170513012534380063193087422920719540951439752422821967751215272341617520765834785952652995848030852353104939113582850309241602438007762451052149963003703105351014801237252269804979151251796236118220480543568258095500427784433103662784674926162582140270376273380760442227459464896807284164859183621223368672550698666866307163971123382709873762399561858388610414896797080260833959654635476235994256713673875003759557110393608184822979621213645918758695948628991875483187631644794171910025584651618601047603055024070071089961148476720491645751287825422317360852300274785890249401791901942646831698190015422761601092056219622440379176225266586609227030858387004150020032088969743492642207904917009322376701710089591371559799624853057153668478870631589370438677580311030064047534766688610960363319824351269745916630955905960334973206131903928584603378903244627568148644626432",
+      "lower_tail_bound_numerator": "248408827182748040567981495502185573474498196773624497281646609483115",
+      "lower_tail_bound_denominator": "115792089237316195423570985008687907853269984665640564039457584007913129639936",
+      "collapse_numerator": "55776626406057596946041052069887",
+      "collapse_denominator": "174224571863520493293247799005065324265472",
+      "group_failure_numerator": "285478753847432017991103747684228975367888557925860626093319806174571",
+      "group_failure_denominator": "115792089237316195423570985008687907853269984665640564039457584007913129639936",
+      "source_threshold": "931009806625",
+      "source_threshold_log2": 39.76000540799483,
+      "source_threshold_over_honest_energy": 55492.50880628824,
+      "norm_slack": 235.5684800780619,
+      "projection_bits_approx": 142.9775308380185,
+      "checks": {
+        "projection_failure_bound": true,
+        "honest_abort_bound": true,
+        "minimal_cap_at_fixed_moment_order": true,
+        "layer_thresholds_halve": true,
+        "terminal_threshold_above_cap": true,
+        "layer_fan_in_no_wrap": true,
+        "threshold_times_divisor_above_cap": true,
+        "source_threshold_below_modulus": true,
+        "canonical_defect_no_wrap": true
+      },
+      "geometries": [
+        {
+          "theta": 0,
+          "radix_exponents": [
+            10,
+            5,
+            4,
+            5
+          ],
+          "radices": [
+            1024,
+            32,
+            16,
+            32
+          ],
+          "matrix_entries_V": 652400,
+          "retained_prefix_entries_S": 2962400,
+          "retained_entries_including_terminal": 2962560,
+          "forward_after_first_contributions": 103667200,
+          "verifier_extension_products_P": 14498,
+          "objective_value": 652400,
+          "layer_fan_in_no_wrap": true
+        },
+        {
+          "theta": 1,
+          "radix_exponents": [
+            12,
+            4,
+            4,
+            4
+          ],
+          "radices": [
+            4096,
+            16,
+            16,
+            16
+          ],
+          "matrix_entries_V": 1002400,
+          "retained_prefix_entries_S": 764400,
+          "retained_entries_including_terminal": 764560,
+          "forward_after_first_contributions": 26745600,
+          "verifier_extension_products_P": 11970,
+          "objective_value": 1766800,
+          "layer_fan_in_no_wrap": true
+        },
+        {
+          "theta": 4,
+          "radix_exponents": [
+            13,
+            4,
+            4,
+            3
+          ],
+          "radices": [
+            8192,
+            16,
+            16,
+            8
+          ],
+          "matrix_entries_V": 1674400,
+          "retained_prefix_entries_S": 382200,
+          "retained_entries_including_terminal": 382360,
+          "forward_after_first_contributions": 13372800,
+          "verifier_extension_products_P": 14666,
+          "objective_value": 3203200,
+          "layer_fan_in_no_wrap": true
+        }
+      ]
+    },
+    {
+      "name": "verifier",
+      "log_n": 25,
+      "n": 33554432,
+      "groups": 5,
+      "widths": [
+        35,
+        35,
+        35,
+        32
+      ],
+      "terminal_coordinates": 160,
+      "cap_per_group": "66059202922151",
+      "honest_abort_moment_order": 21,
+      "honest_moment_numerator": "301218876281664310846523245046723192172818994797168363209246446970908265015583770997526394759548684858500089945466673374176025390625",
+      "honest_moment_denominator": "1099511627776",
+      "threshold_divisor_numerator": "213145837515447664168319180416345469228021448456296066200237277265155499959692658183339104888683925782718441548775362761708213172604041059502739728946871147291133133905605157915999487590673325182996267623455507942568874336389584201812523146191404321523437077148931709153426999904038882437250187605258167875975001588489891333405186043810196898555885417401963677851187979842728773505395827386467527521231996315137108773361040172607512222439006557091239451239369382840409311217467321674510626999629021952379595131423315455079289263349819098306793118669686704040769638098146271434765367225834672377667134232354107661546769780631265822603835674371645725935762372478259033879895444429273912138260009836801158709524993303218825743209909143157000320473576712856223930794196736438105083576249812475672109895557314361689512535802163355457470240717494717041903816333682222910166120361915655093953239803904127768515043347230839577691029923208120718505531891567536916423854882640984959186263906458081147398865846414163042680002949980251856901124771942989093199924050297629810252547518492984218904109732565086836602795001816750152876026391587665180103474129058851093746093587300199358860761159199097830256998458104886760953091577891425577441036075362181174608726156495445720681024838553545441895621437011747634003386388543905015474299875607087663866602714885781575691871393720855135709343944793565800093225577098497660322281226081913607208348353879249355618351497326189054248684314849117014221017454506986136640969156419885076173760325050946852917222496464673",
+      "threshold_divisor_denominator": "6007970311177464399593053377393092789519040313920906478274001054376438955780064786436506915359139851848751592380062434656128045220390533560030622036902777239174093763071503037240861837822833492492949164080677447758537004594076278337349131603119783669637745357773063360862965613063819825095212997834689723550502107245144446984007416542923780801007351473039820459592446938552791665595986438966489665598373601412615261325064676112813683911206349137698850059186518524272198317082679297054001323628532623348424448475564693063006306207546440236296699456971289848191080875531625394251200217448195742202739514027157006454526167667709143260148080530872190163681906718518245085016843170513012534380063193087422920719540951439752422821967751215272341617520765834785952652995848030852353104939113582850309241602438007762451052149963003703105351014801237252269804979151251796236118220480543568258095500427784433103662784674926162582140270376273380760442227459464896807284164859183621223368672550698666866307163971123382709873762399561858388610414896797080260833959654635476235994256713673875003759557110393608184822979621213645918758695948628991875483187631644794171910025584651618601047603055024070071089961148476720491645751287825422317360852300274785890249401791901942646831698190015422761601092056219622440379176225266586609227030858387004150020032088969743492642207904917009322376701710089591371559799624853057153668478870631589370438677580311030064047534766688610960363319824351269745916630955905960334973206131903928584603378903244627568148644626432",
+      "lower_tail_bound_numerator": "248408827182748040567981495502185573474498196773624497281646609483115",
+      "lower_tail_bound_denominator": "115792089237316195423570985008687907853269984665640564039457584007913129639936",
+      "collapse_numerator": "55776626406057596946041052069887",
+      "collapse_denominator": "174224571863520493293247799005065324265472",
+      "group_failure_numerator": "285478753847432017991103747684228975367888557925860626093319806174571",
+      "group_failure_denominator": "115792089237316195423570985008687907853269984665640564039457584007913129639936",
+      "source_threshold": "1862019613250",
+      "source_threshold_log2": 40.76000540799483,
+      "source_threshold_over_honest_energy": 55492.50880628824,
+      "norm_slack": 235.5684800780619,
+      "projection_bits_approx": 142.9775308380185,
+      "checks": {
+        "projection_failure_bound": true,
+        "honest_abort_bound": true,
+        "minimal_cap_at_fixed_moment_order": true,
+        "layer_thresholds_halve": true,
+        "terminal_threshold_above_cap": true,
+        "layer_fan_in_no_wrap": true,
+        "threshold_times_divisor_above_cap": true,
+        "source_threshold_below_modulus": true,
+        "canonical_defect_no_wrap": true
+      },
+      "geometries": [
+        {
+          "theta": 0,
+          "radix_exponents": [
+            10,
+            5,
+            5,
+            5
+          ],
+          "radices": [
+            1024,
+            32,
+            32,
+            32
+          ],
+          "matrix_entries_V": 750400,
+          "retained_prefix_entries_S": 5919200,
+          "retained_entries_including_terminal": 5919360,
+          "forward_after_first_contributions": 207155200,
+          "verifier_extension_products_P": 17298,
+          "objective_value": 750400,
+          "layer_fan_in_no_wrap": true
+        },
+        {
+          "theta": 1,
+          "radix_exponents": [
+            13,
+            4,
+            4,
+            4
+          ],
+          "radices": [
+            8192,
+            16,
+            16,
+            16
+          ],
+          "matrix_entries_V": 1719200,
+          "retained_prefix_entries_S": 764400,
+          "retained_entries_including_terminal": 764560,
+          "forward_after_first_contributions": 26745600,
+          "verifier_extension_products_P": 16066,
+          "objective_value": 2483600,
+          "layer_fan_in_no_wrap": true
+        },
+        {
+          "theta": 4,
+          "radix_exponents": [
+            14,
+            4,
+            4,
+            3
+          ],
+          "radices": [
+            16384,
+            16,
+            16,
+            8
+          ],
+          "matrix_entries_V": 3108000,
+          "retained_prefix_entries_S": 382200,
+          "retained_entries_including_terminal": 382360,
+          "forward_after_first_contributions": 13372800,
+          "verifier_extension_products_P": 22858,
+          "objective_value": 4636800,
+          "layer_fan_in_no_wrap": true
+        }
+      ]
+    },
+    {
+      "name": "verifier",
+      "log_n": 26,
+      "n": 67108864,
+      "groups": 5,
+      "widths": [
+        35,
+        35,
+        35,
+        32
+      ],
+      "terminal_coordinates": 160,
+      "cap_per_group": "132118405844301",
+      "honest_abort_moment_order": 21,
+      "honest_moment_numerator": "301218876281664310846523245046723192172818994797168363209246446970908265015583770997526394759548684858500089945466673374176025390625",
+      "honest_moment_denominator": "1099511627776",
+      "threshold_divisor_numerator": "213145837515447664168319180416345469228021448456296066200237277265155499959692658183339104888683925782718441548775362761708213172604041059502739728946871147291133133905605157915999487590673325182996267623455507942568874336389584201812523146191404321523437077148931709153426999904038882437250187605258167875975001588489891333405186043810196898555885417401963677851187979842728773505395827386467527521231996315137108773361040172607512222439006557091239451239369382840409311217467321674510626999629021952379595131423315455079289263349819098306793118669686704040769638098146271434765367225834672377667134232354107661546769780631265822603835674371645725935762372478259033879895444429273912138260009836801158709524993303218825743209909143157000320473576712856223930794196736438105083576249812475672109895557314361689512535802163355457470240717494717041903816333682222910166120361915655093953239803904127768515043347230839577691029923208120718505531891567536916423854882640984959186263906458081147398865846414163042680002949980251856901124771942989093199924050297629810252547518492984218904109732565086836602795001816750152876026391587665180103474129058851093746093587300199358860761159199097830256998458104886760953091577891425577441036075362181174608726156495445720681024838553545441895621437011747634003386388543905015474299875607087663866602714885781575691871393720855135709343944793565800093225577098497660322281226081913607208348353879249355618351497326189054248684314849117014221017454506986136640969156419885076173760325050946852917222496464673",
+      "threshold_divisor_denominator": "6007970311177464399593053377393092789519040313920906478274001054376438955780064786436506915359139851848751592380062434656128045220390533560030622036902777239174093763071503037240861837822833492492949164080677447758537004594076278337349131603119783669637745357773063360862965613063819825095212997834689723550502107245144446984007416542923780801007351473039820459592446938552791665595986438966489665598373601412615261325064676112813683911206349137698850059186518524272198317082679297054001323628532623348424448475564693063006306207546440236296699456971289848191080875531625394251200217448195742202739514027157006454526167667709143260148080530872190163681906718518245085016843170513012534380063193087422920719540951439752422821967751215272341617520765834785952652995848030852353104939113582850309241602438007762451052149963003703105351014801237252269804979151251796236118220480543568258095500427784433103662784674926162582140270376273380760442227459464896807284164859183621223368672550698666866307163971123382709873762399561858388610414896797080260833959654635476235994256713673875003759557110393608184822979621213645918758695948628991875483187631644794171910025584651618601047603055024070071089961148476720491645751287825422317360852300274785890249401791901942646831698190015422761601092056219622440379176225266586609227030858387004150020032088969743492642207904917009322376701710089591371559799624853057153668478870631589370438677580311030064047534766688610960363319824351269745916630955905960334973206131903928584603378903244627568148644626432",
+      "lower_tail_bound_numerator": "248408827182748040567981495502185573474498196773624497281646609483115",
+      "lower_tail_bound_denominator": "115792089237316195423570985008687907853269984665640564039457584007913129639936",
+      "collapse_numerator": "55776626406057596946041052069887",
+      "collapse_denominator": "174224571863520493293247799005065324265472",
+      "group_failure_numerator": "285478753847432017991103747684228975367888557925860626093319806174571",
+      "group_failure_denominator": "115792089237316195423570985008687907853269984665640564039457584007913129639936",
+      "source_threshold": "3724039226500",
+      "source_threshold_log2": 41.76000540799483,
+      "source_threshold_over_honest_energy": 55492.50880628824,
+      "norm_slack": 235.5684800780619,
+      "projection_bits_approx": 142.9775308380185,
+      "checks": {
+        "projection_failure_bound": true,
+        "honest_abort_bound": true,
+        "minimal_cap_at_fixed_moment_order": true,
+        "layer_thresholds_halve": true,
+        "terminal_threshold_above_cap": true,
+        "layer_fan_in_no_wrap": true,
+        "threshold_times_divisor_above_cap": true,
+        "source_threshold_below_modulus": true,
+        "canonical_defect_no_wrap": true
+      },
+      "geometries": [
+        {
+          "theta": 0,
+          "radix_exponents": [
+            11,
+            5,
+            5,
+            5
+          ],
+          "radices": [
+            2048,
+            32,
+            32,
+            32
+          ],
+          "matrix_entries_V": 929600,
+          "retained_prefix_entries_S": 5919200,
+          "retained_entries_including_terminal": 5919360,
+          "forward_after_first_contributions": 207155200,
+          "verifier_extension_products_P": 18322,
+          "objective_value": 929600,
+          "layer_fan_in_no_wrap": true
+        },
+        {
+          "theta": 1,
+          "radix_exponents": [
+            13,
+            5,
+            4,
+            4
+          ],
+          "radices": [
+            8192,
+            32,
+            16,
+            16
+          ],
+          "matrix_entries_V": 1817200,
+          "retained_prefix_entries_S": 1481200,
+          "retained_entries_including_terminal": 1481360,
+          "forward_after_first_contributions": 51833600,
+          "verifier_extension_products_P": 18866,
+          "objective_value": 3298400,
+          "layer_fan_in_no_wrap": true
+        },
+        {
+          "theta": 4,
+          "radix_exponents": [
+            14,
+            5,
+            4,
+            3
+          ],
+          "radices": [
+            16384,
+            32,
+            16,
+            8
+          ],
+          "matrix_entries_V": 3206000,
+          "retained_prefix_entries_S": 740600,
+          "retained_entries_including_terminal": 740760,
+          "forward_after_first_contributions": 25916800,
+          "verifier_extension_products_P": 25658,
+          "objective_value": 6168400,
+          "layer_fan_in_no_wrap": true
+        }
+      ]
+    },
+    {
+      "name": "verifier",
+      "log_n": 27,
+      "n": 134217728,
+      "groups": 5,
+      "widths": [
+        35,
+        35,
+        35,
+        32
+      ],
+      "terminal_coordinates": 160,
+      "cap_per_group": "264236811688601",
+      "honest_abort_moment_order": 21,
+      "honest_moment_numerator": "301218876281664310846523245046723192172818994797168363209246446970908265015583770997526394759548684858500089945466673374176025390625",
+      "honest_moment_denominator": "1099511627776",
+      "threshold_divisor_numerator": "213145837515447664168319180416345469228021448456296066200237277265155499959692658183339104888683925782718441548775362761708213172604041059502739728946871147291133133905605157915999487590673325182996267623455507942568874336389584201812523146191404321523437077148931709153426999904038882437250187605258167875975001588489891333405186043810196898555885417401963677851187979842728773505395827386467527521231996315137108773361040172607512222439006557091239451239369382840409311217467321674510626999629021952379595131423315455079289263349819098306793118669686704040769638098146271434765367225834672377667134232354107661546769780631265822603835674371645725935762372478259033879895444429273912138260009836801158709524993303218825743209909143157000320473576712856223930794196736438105083576249812475672109895557314361689512535802163355457470240717494717041903816333682222910166120361915655093953239803904127768515043347230839577691029923208120718505531891567536916423854882640984959186263906458081147398865846414163042680002949980251856901124771942989093199924050297629810252547518492984218904109732565086836602795001816750152876026391587665180103474129058851093746093587300199358860761159199097830256998458104886760953091577891425577441036075362181174608726156495445720681024838553545441895621437011747634003386388543905015474299875607087663866602714885781575691871393720855135709343944793565800093225577098497660322281226081913607208348353879249355618351497326189054248684314849117014221017454506986136640969156419885076173760325050946852917222496464673",
+      "threshold_divisor_denominator": "6007970311177464399593053377393092789519040313920906478274001054376438955780064786436506915359139851848751592380062434656128045220390533560030622036902777239174093763071503037240861837822833492492949164080677447758537004594076278337349131603119783669637745357773063360862965613063819825095212997834689723550502107245144446984007416542923780801007351473039820459592446938552791665595986438966489665598373601412615261325064676112813683911206349137698850059186518524272198317082679297054001323628532623348424448475564693063006306207546440236296699456971289848191080875531625394251200217448195742202739514027157006454526167667709143260148080530872190163681906718518245085016843170513012534380063193087422920719540951439752422821967751215272341617520765834785952652995848030852353104939113582850309241602438007762451052149963003703105351014801237252269804979151251796236118220480543568258095500427784433103662784674926162582140270376273380760442227459464896807284164859183621223368672550698666866307163971123382709873762399561858388610414896797080260833959654635476235994256713673875003759557110393608184822979621213645918758695948628991875483187631644794171910025584651618601047603055024070071089961148476720491645751287825422317360852300274785890249401791901942646831698190015422761601092056219622440379176225266586609227030858387004150020032088969743492642207904917009322376701710089591371559799624853057153668478870631589370438677580311030064047534766688610960363319824351269745916630955905960334973206131903928584603378903244627568148644626432",
+      "lower_tail_bound_numerator": "248408827182748040567981495502185573474498196773624497281646609483115",
+      "lower_tail_bound_denominator": "115792089237316195423570985008687907853269984665640564039457584007913129639936",
+      "collapse_numerator": "55776626406057596946041052069887",
+      "collapse_denominator": "174224571863520493293247799005065324265472",
+      "group_failure_numerator": "285478753847432017991103747684228975367888557925860626093319806174571",
+      "group_failure_denominator": "115792089237316195423570985008687907853269984665640564039457584007913129639936",
+      "source_threshold": "7448078453000",
+      "source_threshold_log2": 42.76000540799483,
+      "source_threshold_over_honest_energy": 55492.50880628824,
+      "norm_slack": 235.5684800780619,
+      "projection_bits_approx": 142.9775308380185,
+      "checks": {
+        "projection_failure_bound": true,
+        "honest_abort_bound": true,
+        "minimal_cap_at_fixed_moment_order": true,
+        "layer_thresholds_halve": true,
+        "terminal_threshold_above_cap": true,
+        "layer_fan_in_no_wrap": true,
+        "threshold_times_divisor_above_cap": true,
+        "source_threshold_below_modulus": true,
+        "canonical_defect_no_wrap": true
+      },
+      "geometries": [
+        {
+          "theta": 0,
+          "radix_exponents": [
+            11,
+            5,
+            5,
+            6
+          ],
+          "radices": [
+            2048,
+            32,
+            32,
+            64
+          ],
+          "matrix_entries_V": 1108800,
+          "retained_prefix_entries_S": 11838400,
+          "retained_entries_including_terminal": 11838560,
+          "forward_after_first_contributions": 414310400,
+          "verifier_extension_products_P": 18560,
+          "objective_value": 1108800,
+          "layer_fan_in_no_wrap": true
+        },
+        {
+          "theta": 1,
+          "radix_exponents": [
+            14,
+            5,
+            4,
+            4
+          ],
+          "radices": [
+            16384,
+            32,
+            16,
+            16
+          ],
+          "matrix_entries_V": 3250800,
+          "retained_prefix_entries_S": 1481200,
+          "retained_entries_including_terminal": 1481360,
+          "forward_after_first_contributions": 51833600,
+          "verifier_extension_products_P": 27058,
+          "objective_value": 4732000,
+          "layer_fan_in_no_wrap": true
+        },
+        {
+          "theta": 4,
+          "radix_exponents": [
+            15,
+            5,
+            4,
+            3
+          ],
+          "radices": [
+            32768,
+            32,
+            16,
+            8
+          ],
+          "matrix_entries_V": 6073200,
+          "retained_prefix_entries_S": 740600,
+          "retained_entries_including_terminal": 740760,
+          "forward_after_first_contributions": 25916800,
+          "verifier_extension_products_P": 42042,
+          "objective_value": 9035600,
+          "layer_fan_in_no_wrap": true
+        }
+      ]
+    },
+    {
+      "name": "verifier",
+      "log_n": 28,
+      "n": 268435456,
+      "groups": 5,
+      "widths": [
+        35,
+        35,
+        35,
+        32
+      ],
+      "terminal_coordinates": 160,
+      "cap_per_group": "528473623377202",
+      "honest_abort_moment_order": 21,
+      "honest_moment_numerator": "301218876281664310846523245046723192172818994797168363209246446970908265015583770997526394759548684858500089945466673374176025390625",
+      "honest_moment_denominator": "1099511627776",
+      "threshold_divisor_numerator": "213145837515447664168319180416345469228021448456296066200237277265155499959692658183339104888683925782718441548775362761708213172604041059502739728946871147291133133905605157915999487590673325182996267623455507942568874336389584201812523146191404321523437077148931709153426999904038882437250187605258167875975001588489891333405186043810196898555885417401963677851187979842728773505395827386467527521231996315137108773361040172607512222439006557091239451239369382840409311217467321674510626999629021952379595131423315455079289263349819098306793118669686704040769638098146271434765367225834672377667134232354107661546769780631265822603835674371645725935762372478259033879895444429273912138260009836801158709524993303218825743209909143157000320473576712856223930794196736438105083576249812475672109895557314361689512535802163355457470240717494717041903816333682222910166120361915655093953239803904127768515043347230839577691029923208120718505531891567536916423854882640984959186263906458081147398865846414163042680002949980251856901124771942989093199924050297629810252547518492984218904109732565086836602795001816750152876026391587665180103474129058851093746093587300199358860761159199097830256998458104886760953091577891425577441036075362181174608726156495445720681024838553545441895621437011747634003386388543905015474299875607087663866602714885781575691871393720855135709343944793565800093225577098497660322281226081913607208348353879249355618351497326189054248684314849117014221017454506986136640969156419885076173760325050946852917222496464673",
+      "threshold_divisor_denominator": "6007970311177464399593053377393092789519040313920906478274001054376438955780064786436506915359139851848751592380062434656128045220390533560030622036902777239174093763071503037240861837822833492492949164080677447758537004594076278337349131603119783669637745357773063360862965613063819825095212997834689723550502107245144446984007416542923780801007351473039820459592446938552791665595986438966489665598373601412615261325064676112813683911206349137698850059186518524272198317082679297054001323628532623348424448475564693063006306207546440236296699456971289848191080875531625394251200217448195742202739514027157006454526167667709143260148080530872190163681906718518245085016843170513012534380063193087422920719540951439752422821967751215272341617520765834785952652995848030852353104939113582850309241602438007762451052149963003703105351014801237252269804979151251796236118220480543568258095500427784433103662784674926162582140270376273380760442227459464896807284164859183621223368672550698666866307163971123382709873762399561858388610414896797080260833959654635476235994256713673875003759557110393608184822979621213645918758695948628991875483187631644794171910025584651618601047603055024070071089961148476720491645751287825422317360852300274785890249401791901942646831698190015422761601092056219622440379176225266586609227030858387004150020032088969743492642207904917009322376701710089591371559799624853057153668478870631589370438677580311030064047534766688610960363319824351269745916630955905960334973206131903928584603378903244627568148644626432",
+      "lower_tail_bound_numerator": "248408827182748040567981495502185573474498196773624497281646609483115",
+      "lower_tail_bound_denominator": "115792089237316195423570985008687907853269984665640564039457584007913129639936",
+      "collapse_numerator": "55776626406057596946041052069887",
+      "collapse_denominator": "174224571863520493293247799005065324265472",
+      "group_failure_numerator": "285478753847432017991103747684228975367888557925860626093319806174571",
+      "group_failure_denominator": "115792089237316195423570985008687907853269984665640564039457584007913129639936",
+      "source_threshold": "14896156905999",
+      "source_threshold_log2": 43.76000540799473,
+      "source_threshold_over_honest_energy": 55492.50880628452,
+      "norm_slack": 235.568480078054,
+      "projection_bits_approx": 142.9775308380185,
+      "checks": {
+        "projection_failure_bound": true,
+        "honest_abort_bound": true,
+        "minimal_cap_at_fixed_moment_order": true,
+        "layer_thresholds_halve": true,
+        "terminal_threshold_above_cap": true,
+        "layer_fan_in_no_wrap": true,
+        "threshold_times_divisor_above_cap": true,
+        "source_threshold_below_modulus": true,
+        "canonical_defect_no_wrap": true
+      },
+      "geometries": [
+        {
+          "theta": 0,
+          "radix_exponents": [
+            11,
+            6,
+            5,
+            6
+          ],
+          "radices": [
+            2048,
+            64,
+            32,
+            64
+          ],
+          "matrix_entries_V": 1304800,
+          "retained_prefix_entries_S": 23307200,
+          "retained_entries_including_terminal": 23307360,
+          "forward_after_first_contributions": 815718400,
+          "verifier_extension_products_P": 19323,
+          "objective_value": 1304800,
+          "layer_fan_in_no_wrap": true
+        },
+        {
+          "theta": 1,
+          "radix_exponents": [
+            14,
+            5,
+            4,
+            5
+          ],
+          "radices": [
+            16384,
+            32,
+            16,
+            32
+          ],
+          "matrix_entries_V": 3340400,
+          "retained_prefix_entries_S": 2962400,
+          "retained_entries_including_terminal": 2962560,
+          "forward_after_first_contributions": 103667200,
+          "verifier_extension_products_P": 29858,
+          "objective_value": 6302800,
+          "layer_fan_in_no_wrap": true
+        },
+        {
+          "theta": 4,
+          "radix_exponents": [
+            15,
+            5,
+            4,
+            4
+          ],
+          "radices": [
+            32768,
+            32,
+            16,
+            16
+          ],
+          "matrix_entries_V": 6118000,
+          "retained_prefix_entries_S": 1481200,
+          "retained_entries_including_terminal": 1481360,
+          "forward_after_first_contributions": 51833600,
+          "verifier_extension_products_P": 43442,
+          "objective_value": 12042800,
+          "layer_fan_in_no_wrap": true
+        }
+      ]
+    },
+    {
+      "name": "verifier",
+      "log_n": 29,
+      "n": 536870912,
+      "groups": 5,
+      "widths": [
+        35,
+        35,
+        35,
+        32
+      ],
+      "terminal_coordinates": 160,
+      "cap_per_group": "1056947246754404",
+      "honest_abort_moment_order": 21,
+      "honest_moment_numerator": "301218876281664310846523245046723192172818994797168363209246446970908265015583770997526394759548684858500089945466673374176025390625",
+      "honest_moment_denominator": "1099511627776",
+      "threshold_divisor_numerator": "213145837515447664168319180416345469228021448456296066200237277265155499959692658183339104888683925782718441548775362761708213172604041059502739728946871147291133133905605157915999487590673325182996267623455507942568874336389584201812523146191404321523437077148931709153426999904038882437250187605258167875975001588489891333405186043810196898555885417401963677851187979842728773505395827386467527521231996315137108773361040172607512222439006557091239451239369382840409311217467321674510626999629021952379595131423315455079289263349819098306793118669686704040769638098146271434765367225834672377667134232354107661546769780631265822603835674371645725935762372478259033879895444429273912138260009836801158709524993303218825743209909143157000320473576712856223930794196736438105083576249812475672109895557314361689512535802163355457470240717494717041903816333682222910166120361915655093953239803904127768515043347230839577691029923208120718505531891567536916423854882640984959186263906458081147398865846414163042680002949980251856901124771942989093199924050297629810252547518492984218904109732565086836602795001816750152876026391587665180103474129058851093746093587300199358860761159199097830256998458104886760953091577891425577441036075362181174608726156495445720681024838553545441895621437011747634003386388543905015474299875607087663866602714885781575691871393720855135709343944793565800093225577098497660322281226081913607208348353879249355618351497326189054248684314849117014221017454506986136640969156419885076173760325050946852917222496464673",
+      "threshold_divisor_denominator": "6007970311177464399593053377393092789519040313920906478274001054376438955780064786436506915359139851848751592380062434656128045220390533560030622036902777239174093763071503037240861837822833492492949164080677447758537004594076278337349131603119783669637745357773063360862965613063819825095212997834689723550502107245144446984007416542923780801007351473039820459592446938552791665595986438966489665598373601412615261325064676112813683911206349137698850059186518524272198317082679297054001323628532623348424448475564693063006306207546440236296699456971289848191080875531625394251200217448195742202739514027157006454526167667709143260148080530872190163681906718518245085016843170513012534380063193087422920719540951439752422821967751215272341617520765834785952652995848030852353104939113582850309241602438007762451052149963003703105351014801237252269804979151251796236118220480543568258095500427784433103662784674926162582140270376273380760442227459464896807284164859183621223368672550698666866307163971123382709873762399561858388610414896797080260833959654635476235994256713673875003759557110393608184822979621213645918758695948628991875483187631644794171910025584651618601047603055024070071089961148476720491645751287825422317360852300274785890249401791901942646831698190015422761601092056219622440379176225266586609227030858387004150020032088969743492642207904917009322376701710089591371559799624853057153668478870631589370438677580311030064047534766688610960363319824351269745916630955905960334973206131903928584603378903244627568148644626432",
+      "lower_tail_bound_numerator": "248408827182748040567981495502185573474498196773624497281646609483115",
+      "lower_tail_bound_denominator": "115792089237316195423570985008687907853269984665640564039457584007913129639936",
+      "collapse_numerator": "55776626406057596946041052069887",
+      "collapse_denominator": "174224571863520493293247799005065324265472",
+      "group_failure_numerator": "285478753847432017991103747684228975367888557925860626093319806174571",
+      "group_failure_denominator": "115792089237316195423570985008687907853269984665640564039457584007913129639936",
+      "source_threshold": "29792313811998",
+      "source_threshold_log2": 44.76000540799473,
+      "source_threshold_over_honest_energy": 55492.50880628452,
+      "norm_slack": 235.568480078054,
+      "projection_bits_approx": 142.9775308380185,
+      "checks": {
+        "projection_failure_bound": true,
+        "honest_abort_bound": true,
+        "minimal_cap_at_fixed_moment_order": true,
+        "layer_thresholds_halve": true,
+        "terminal_threshold_above_cap": true,
+        "layer_fan_in_no_wrap": true,
+        "threshold_times_divisor_above_cap": true,
+        "source_threshold_below_modulus": true,
+        "canonical_defect_no_wrap": true
+      },
+      "geometries": [
+        {
+          "theta": 0,
+          "radix_exponents": [
+            11,
+            6,
+            6,
+            6
+          ],
+          "radices": [
+            2048,
+            64,
+            64,
+            64
+          ],
+          "matrix_entries_V": 1500800,
+          "retained_prefix_entries_S": 46603200,
+          "retained_entries_including_terminal": 46603360,
+          "forward_after_first_contributions": 1631078400,
+          "verifier_extension_products_P": 20086,
+          "objective_value": 1500800,
+          "layer_fan_in_no_wrap": true
+        },
+        {
+          "theta": 1,
+          "radix_exponents": [
+            15,
+            5,
+            4,
+            5
+          ],
+          "radices": [
+            32768,
+            32,
+            16,
+            32
+          ],
+          "matrix_entries_V": 6207600,
+          "retained_prefix_entries_S": 2962400,
+          "retained_entries_including_terminal": 2962560,
+          "forward_after_first_contributions": 103667200,
+          "verifier_extension_products_P": 46242,
+          "objective_value": 9170000,
+          "layer_fan_in_no_wrap": true
+        },
+        {
+          "theta": 4,
+          "radix_exponents": [
+            16,
+            5,
+            4,
+            4
+          ],
+          "radices": [
+            65536,
+            32,
+            16,
+            16
+          ],
+          "matrix_entries_V": 11852400,
+          "retained_prefix_entries_S": 1481200,
+          "retained_entries_including_terminal": 1481360,
+          "forward_after_first_contributions": 51833600,
+          "verifier_extension_products_P": 76210,
+          "objective_value": 17777200,
+          "layer_fan_in_no_wrap": true
+        }
+      ]
+    },
+    {
+      "name": "verifier",
+      "log_n": 30,
+      "n": 1073741824,
+      "groups": 5,
+      "widths": [
+        35,
+        35,
+        35,
+        32
+      ],
+      "terminal_coordinates": 160,
+      "cap_per_group": "2113894493508808",
+      "honest_abort_moment_order": 21,
+      "honest_moment_numerator": "301218876281664310846523245046723192172818994797168363209246446970908265015583770997526394759548684858500089945466673374176025390625",
+      "honest_moment_denominator": "1099511627776",
+      "threshold_divisor_numerator": "213145837515447664168319180416345469228021448456296066200237277265155499959692658183339104888683925782718441548775362761708213172604041059502739728946871147291133133905605157915999487590673325182996267623455507942568874336389584201812523146191404321523437077148931709153426999904038882437250187605258167875975001588489891333405186043810196898555885417401963677851187979842728773505395827386467527521231996315137108773361040172607512222439006557091239451239369382840409311217467321674510626999629021952379595131423315455079289263349819098306793118669686704040769638098146271434765367225834672377667134232354107661546769780631265822603835674371645725935762372478259033879895444429273912138260009836801158709524993303218825743209909143157000320473576712856223930794196736438105083576249812475672109895557314361689512535802163355457470240717494717041903816333682222910166120361915655093953239803904127768515043347230839577691029923208120718505531891567536916423854882640984959186263906458081147398865846414163042680002949980251856901124771942989093199924050297629810252547518492984218904109732565086836602795001816750152876026391587665180103474129058851093746093587300199358860761159199097830256998458104886760953091577891425577441036075362181174608726156495445720681024838553545441895621437011747634003386388543905015474299875607087663866602714885781575691871393720855135709343944793565800093225577098497660322281226081913607208348353879249355618351497326189054248684314849117014221017454506986136640969156419885076173760325050946852917222496464673",
+      "threshold_divisor_denominator": "6007970311177464399593053377393092789519040313920906478274001054376438955780064786436506915359139851848751592380062434656128045220390533560030622036902777239174093763071503037240861837822833492492949164080677447758537004594076278337349131603119783669637745357773063360862965613063819825095212997834689723550502107245144446984007416542923780801007351473039820459592446938552791665595986438966489665598373601412615261325064676112813683911206349137698850059186518524272198317082679297054001323628532623348424448475564693063006306207546440236296699456971289848191080875531625394251200217448195742202739514027157006454526167667709143260148080530872190163681906718518245085016843170513012534380063193087422920719540951439752422821967751215272341617520765834785952652995848030852353104939113582850309241602438007762451052149963003703105351014801237252269804979151251796236118220480543568258095500427784433103662784674926162582140270376273380760442227459464896807284164859183621223368672550698666866307163971123382709873762399561858388610414896797080260833959654635476235994256713673875003759557110393608184822979621213645918758695948628991875483187631644794171910025584651618601047603055024070071089961148476720491645751287825422317360852300274785890249401791901942646831698190015422761601092056219622440379176225266586609227030858387004150020032088969743492642207904917009322376701710089591371559799624853057153668478870631589370438677580311030064047534766688610960363319824351269745916630955905960334973206131903928584603378903244627568148644626432",
+      "lower_tail_bound_numerator": "248408827182748040567981495502185573474498196773624497281646609483115",
+      "lower_tail_bound_denominator": "115792089237316195423570985008687907853269984665640564039457584007913129639936",
+      "collapse_numerator": "55776626406057596946041052069887",
+      "collapse_denominator": "174224571863520493293247799005065324265472",
+      "group_failure_numerator": "285478753847432017991103747684228975367888557925860626093319806174571",
+      "group_failure_denominator": "115792089237316195423570985008687907853269984665640564039457584007913129639936",
+      "source_threshold": "59584627623995",
+      "source_threshold_log2": 45.76000540799471,
+      "source_threshold_over_honest_energy": 55492.508806283586,
+      "norm_slack": 235.568480078052,
+      "projection_bits_approx": 142.9775308380185,
+      "checks": {
+        "projection_failure_bound": true,
+        "honest_abort_bound": true,
+        "minimal_cap_at_fixed_moment_order": true,
+        "layer_thresholds_halve": true,
+        "terminal_threshold_above_cap": true,
+        "layer_fan_in_no_wrap": true,
+        "threshold_times_divisor_above_cap": true,
+        "source_threshold_below_modulus": true,
+        "canonical_defect_no_wrap": true
+      },
+      "geometries": [
+        {
+          "theta": 0,
+          "radix_exponents": [
+            12,
+            6,
+            6,
+            6
+          ],
+          "radices": [
+            4096,
+            64,
+            64,
+            64
+          ],
+          "matrix_entries_V": 1859200,
+          "retained_prefix_entries_S": 46603200,
+          "retained_entries_including_terminal": 46603360,
+          "forward_after_first_contributions": 1631078400,
+          "verifier_extension_products_P": 22134,
+          "objective_value": 1859200,
+          "layer_fan_in_no_wrap": true
+        },
+        {
+          "theta": 1,
+          "radix_exponents": [
+            15,
+            5,
+            5,
+            5
+          ],
+          "radices": [
+            32768,
+            32,
+            32,
+            32
+          ],
+          "matrix_entries_V": 6305600,
+          "retained_prefix_entries_S": 5919200,
+          "retained_entries_including_terminal": 5919360,
+          "forward_after_first_contributions": 207155200,
+          "verifier_extension_products_P": 49042,
+          "objective_value": 12224800,
+          "layer_fan_in_no_wrap": true
+        },
+        {
+          "theta": 4,
+          "radix_exponents": [
+            16,
+            6,
+            4,
+            4
+          ],
+          "radices": [
+            65536,
+            64,
+            16,
+            16
+          ],
+          "matrix_entries_V": 12048400,
+          "retained_prefix_entries_S": 2914800,
+          "retained_entries_including_terminal": 2914960,
+          "forward_after_first_contributions": 102009600,
+          "verifier_extension_products_P": 76973,
+          "objective_value": 23707600,
+          "layer_fan_in_no_wrap": true
+        }
+      ]
+    },
+    {
+      "name": "verifier",
+      "log_n": 31,
+      "n": 2147483648,
+      "groups": 5,
+      "widths": [
+        35,
+        35,
+        35,
+        32
+      ],
+      "terminal_coordinates": 160,
+      "cap_per_group": "4227788987017615",
+      "honest_abort_moment_order": 21,
+      "honest_moment_numerator": "301218876281664310846523245046723192172818994797168363209246446970908265015583770997526394759548684858500089945466673374176025390625",
+      "honest_moment_denominator": "1099511627776",
+      "threshold_divisor_numerator": "213145837515447664168319180416345469228021448456296066200237277265155499959692658183339104888683925782718441548775362761708213172604041059502739728946871147291133133905605157915999487590673325182996267623455507942568874336389584201812523146191404321523437077148931709153426999904038882437250187605258167875975001588489891333405186043810196898555885417401963677851187979842728773505395827386467527521231996315137108773361040172607512222439006557091239451239369382840409311217467321674510626999629021952379595131423315455079289263349819098306793118669686704040769638098146271434765367225834672377667134232354107661546769780631265822603835674371645725935762372478259033879895444429273912138260009836801158709524993303218825743209909143157000320473576712856223930794196736438105083576249812475672109895557314361689512535802163355457470240717494717041903816333682222910166120361915655093953239803904127768515043347230839577691029923208120718505531891567536916423854882640984959186263906458081147398865846414163042680002949980251856901124771942989093199924050297629810252547518492984218904109732565086836602795001816750152876026391587665180103474129058851093746093587300199358860761159199097830256998458104886760953091577891425577441036075362181174608726156495445720681024838553545441895621437011747634003386388543905015474299875607087663866602714885781575691871393720855135709343944793565800093225577098497660322281226081913607208348353879249355618351497326189054248684314849117014221017454506986136640969156419885076173760325050946852917222496464673",
+      "threshold_divisor_denominator": "6007970311177464399593053377393092789519040313920906478274001054376438955780064786436506915359139851848751592380062434656128045220390533560030622036902777239174093763071503037240861837822833492492949164080677447758537004594076278337349131603119783669637745357773063360862965613063819825095212997834689723550502107245144446984007416542923780801007351473039820459592446938552791665595986438966489665598373601412615261325064676112813683911206349137698850059186518524272198317082679297054001323628532623348424448475564693063006306207546440236296699456971289848191080875531625394251200217448195742202739514027157006454526167667709143260148080530872190163681906718518245085016843170513012534380063193087422920719540951439752422821967751215272341617520765834785952652995848030852353104939113582850309241602438007762451052149963003703105351014801237252269804979151251796236118220480543568258095500427784433103662784674926162582140270376273380760442227459464896807284164859183621223368672550698666866307163971123382709873762399561858388610414896797080260833959654635476235994256713673875003759557110393608184822979621213645918758695948628991875483187631644794171910025584651618601047603055024070071089961148476720491645751287825422317360852300274785890249401791901942646831698190015422761601092056219622440379176225266586609227030858387004150020032088969743492642207904917009322376701710089591371559799624853057153668478870631589370438677580311030064047534766688610960363319824351269745916630955905960334973206131903928584603378903244627568148644626432",
+      "lower_tail_bound_numerator": "248408827182748040567981495502185573474498196773624497281646609483115",
+      "lower_tail_bound_denominator": "115792089237316195423570985008687907853269984665640564039457584007913129639936",
+      "collapse_numerator": "55776626406057596946041052069887",
+      "collapse_denominator": "174224571863520493293247799005065324265472",
+      "group_failure_numerator": "285478753847432017991103747684228975367888557925860626093319806174571",
+      "group_failure_denominator": "115792089237316195423570985008687907853269984665640564039457584007913129639936",
+      "source_threshold": "119169255247990",
+      "source_threshold_log2": 46.76000540799471,
+      "source_threshold_over_honest_energy": 55492.508806283586,
+      "norm_slack": 235.568480078052,
+      "projection_bits_approx": 142.9775308380185,
+      "checks": {
+        "projection_failure_bound": true,
+        "honest_abort_bound": true,
+        "minimal_cap_at_fixed_moment_order": true,
+        "layer_thresholds_halve": true,
+        "terminal_threshold_above_cap": true,
+        "layer_fan_in_no_wrap": true,
+        "threshold_times_divisor_above_cap": true,
+        "source_threshold_below_modulus": true,
+        "canonical_defect_no_wrap": true
+      },
+      "geometries": [
+        {
+          "theta": 0,
+          "radix_exponents": [
+            12,
+            6,
+            6,
+            7
+          ],
+          "radices": [
+            4096,
+            64,
+            64,
+            128
+          ],
+          "matrix_entries_V": 2217600,
+          "retained_prefix_entries_S": 93206400,
+          "retained_entries_including_terminal": 93206560,
+          "forward_after_first_contributions": 3262156800,
+          "verifier_extension_products_P": 22198,
+          "objective_value": 2217600,
+          "layer_fan_in_no_wrap": true
+        },
+        {
+          "theta": 1,
+          "radix_exponents": [
+            16,
+            5,
+            5,
+            5
+          ],
+          "radices": [
+            65536,
+            32,
+            32,
+            32
+          ],
+          "matrix_entries_V": 12040000,
+          "retained_prefix_entries_S": 5919200,
+          "retained_entries_including_terminal": 5919360,
+          "forward_after_first_contributions": 207155200,
+          "verifier_extension_products_P": 81810,
+          "objective_value": 17959200,
+          "layer_fan_in_no_wrap": true
+        },
+        {
+          "theta": 4,
+          "radix_exponents": [
+            17,
+            6,
+            4,
+            4
+          ],
+          "radices": [
+            131072,
+            64,
+            16,
+            16
+          ],
+          "matrix_entries_V": 23517200,
+          "retained_prefix_entries_S": 2914800,
+          "retained_entries_including_terminal": 2914960,
+          "forward_after_first_contributions": 102009600,
+          "verifier_extension_products_P": 142509,
+          "objective_value": 35176400,
+          "layer_fan_in_no_wrap": true
+        }
+      ]
+    },
+    {
+      "name": "verifier",
+      "log_n": 32,
+      "n": 4294967296,
+      "groups": 5,
+      "widths": [
+        35,
+        35,
+        35,
+        32
+      ],
+      "terminal_coordinates": 160,
+      "cap_per_group": "8455577974035229",
+      "honest_abort_moment_order": 21,
+      "honest_moment_numerator": "301218876281664310846523245046723192172818994797168363209246446970908265015583770997526394759548684858500089945466673374176025390625",
+      "honest_moment_denominator": "1099511627776",
+      "threshold_divisor_numerator": "213145837515447664168319180416345469228021448456296066200237277265155499959692658183339104888683925782718441548775362761708213172604041059502739728946871147291133133905605157915999487590673325182996267623455507942568874336389584201812523146191404321523437077148931709153426999904038882437250187605258167875975001588489891333405186043810196898555885417401963677851187979842728773505395827386467527521231996315137108773361040172607512222439006557091239451239369382840409311217467321674510626999629021952379595131423315455079289263349819098306793118669686704040769638098146271434765367225834672377667134232354107661546769780631265822603835674371645725935762372478259033879895444429273912138260009836801158709524993303218825743209909143157000320473576712856223930794196736438105083576249812475672109895557314361689512535802163355457470240717494717041903816333682222910166120361915655093953239803904127768515043347230839577691029923208120718505531891567536916423854882640984959186263906458081147398865846414163042680002949980251856901124771942989093199924050297629810252547518492984218904109732565086836602795001816750152876026391587665180103474129058851093746093587300199358860761159199097830256998458104886760953091577891425577441036075362181174608726156495445720681024838553545441895621437011747634003386388543905015474299875607087663866602714885781575691871393720855135709343944793565800093225577098497660322281226081913607208348353879249355618351497326189054248684314849117014221017454506986136640969156419885076173760325050946852917222496464673",
+      "threshold_divisor_denominator": "6007970311177464399593053377393092789519040313920906478274001054376438955780064786436506915359139851848751592380062434656128045220390533560030622036902777239174093763071503037240861837822833492492949164080677447758537004594076278337349131603119783669637745357773063360862965613063819825095212997834689723550502107245144446984007416542923780801007351473039820459592446938552791665595986438966489665598373601412615261325064676112813683911206349137698850059186518524272198317082679297054001323628532623348424448475564693063006306207546440236296699456971289848191080875531625394251200217448195742202739514027157006454526167667709143260148080530872190163681906718518245085016843170513012534380063193087422920719540951439752422821967751215272341617520765834785952652995848030852353104939113582850309241602438007762451052149963003703105351014801237252269804979151251796236118220480543568258095500427784433103662784674926162582140270376273380760442227459464896807284164859183621223368672550698666866307163971123382709873762399561858388610414896797080260833959654635476235994256713673875003759557110393608184822979621213645918758695948628991875483187631644794171910025584651618601047603055024070071089961148476720491645751287825422317360852300274785890249401791901942646831698190015422761601092056219622440379176225266586609227030858387004150020032088969743492642207904917009322376701710089591371559799624853057153668478870631589370438677580311030064047534766688610960363319824351269745916630955905960334973206131903928584603378903244627568148644626432",
+      "lower_tail_bound_numerator": "248408827182748040567981495502185573474498196773624497281646609483115",
+      "lower_tail_bound_denominator": "115792089237316195423570985008687907853269984665640564039457584007913129639936",
+      "collapse_numerator": "55776626406057596946041052069887",
+      "collapse_denominator": "174224571863520493293247799005065324265472",
+      "group_failure_numerator": "285478753847432017991103747684228975367888557925860626093319806174571",
+      "group_failure_denominator": "115792089237316195423570985008687907853269984665640564039457584007913129639936",
+      "source_threshold": "238338510495979",
+      "source_threshold_log2": 47.760005407994704,
+      "source_threshold_over_honest_energy": 55492.50880628335,
+      "norm_slack": 235.56848007805152,
+      "projection_bits_approx": 142.9775308380185,
+      "checks": {
+        "projection_failure_bound": true,
+        "honest_abort_bound": true,
+        "minimal_cap_at_fixed_moment_order": true,
+        "layer_thresholds_halve": true,
+        "terminal_threshold_above_cap": true,
+        "layer_fan_in_no_wrap": true,
+        "threshold_times_divisor_above_cap": true,
+        "source_threshold_below_modulus": true,
+        "canonical_defect_no_wrap": true
+      },
+      "geometries": [
+        {
+          "theta": 0,
+          "radix_exponents": [
+            12,
+            7,
+            6,
+            7
+          ],
+          "radices": [
+            4096,
+            128,
+            64,
+            128
+          ],
+          "matrix_entries_V": 2609600,
+          "retained_prefix_entries_S": 184956800,
+          "retained_entries_including_terminal": 184956960,
+          "forward_after_first_contributions": 6473420800,
+          "verifier_extension_products_P": 22262,
+          "objective_value": 2609600,
+          "layer_fan_in_no_wrap": true
+        },
+        {
+          "theta": 1,
+          "radix_exponents": [
+            16,
+            6,
+            5,
+            5
+          ],
+          "radices": [
+            65536,
+            64,
+            32,
+            32
+          ],
+          "matrix_entries_V": 12236000,
+          "retained_prefix_entries_S": 11653600,
+          "retained_entries_including_terminal": 11653760,
+          "forward_after_first_contributions": 407859200,
+          "verifier_extension_products_P": 82573,
+          "objective_value": 23889600,
+          "layer_fan_in_no_wrap": true
+        },
+        {
+          "theta": 4,
+          "radix_exponents": [
+            17,
+            6,
+            5,
+            4
+          ],
+          "radices": [
+            131072,
+            64,
+            32,
+            16
+          ],
+          "matrix_entries_V": 23615200,
+          "retained_prefix_entries_S": 5826800,
+          "retained_entries_including_terminal": 5826960,
+          "forward_after_first_contributions": 203929600,
+          "verifier_extension_products_P": 145309,
+          "objective_value": 46922400,
+          "layer_fan_in_no_wrap": true
+        }
+      ]
+    },
+    {
+      "name": "verifier",
+      "log_n": 33,
+      "n": 8589934592,
+      "groups": 5,
+      "widths": [
+        35,
+        35,
+        35,
+        32
+      ],
+      "terminal_coordinates": 160,
+      "cap_per_group": "16911155948070458",
+      "honest_abort_moment_order": 21,
+      "honest_moment_numerator": "301218876281664310846523245046723192172818994797168363209246446970908265015583770997526394759548684858500089945466673374176025390625",
+      "honest_moment_denominator": "1099511627776",
+      "threshold_divisor_numerator": "213145837515447664168319180416345469228021448456296066200237277265155499959692658183339104888683925782718441548775362761708213172604041059502739728946871147291133133905605157915999487590673325182996267623455507942568874336389584201812523146191404321523437077148931709153426999904038882437250187605258167875975001588489891333405186043810196898555885417401963677851187979842728773505395827386467527521231996315137108773361040172607512222439006557091239451239369382840409311217467321674510626999629021952379595131423315455079289263349819098306793118669686704040769638098146271434765367225834672377667134232354107661546769780631265822603835674371645725935762372478259033879895444429273912138260009836801158709524993303218825743209909143157000320473576712856223930794196736438105083576249812475672109895557314361689512535802163355457470240717494717041903816333682222910166120361915655093953239803904127768515043347230839577691029923208120718505531891567536916423854882640984959186263906458081147398865846414163042680002949980251856901124771942989093199924050297629810252547518492984218904109732565086836602795001816750152876026391587665180103474129058851093746093587300199358860761159199097830256998458104886760953091577891425577441036075362181174608726156495445720681024838553545441895621437011747634003386388543905015474299875607087663866602714885781575691871393720855135709343944793565800093225577098497660322281226081913607208348353879249355618351497326189054248684314849117014221017454506986136640969156419885076173760325050946852917222496464673",
+      "threshold_divisor_denominator": "6007970311177464399593053377393092789519040313920906478274001054376438955780064786436506915359139851848751592380062434656128045220390533560030622036902777239174093763071503037240861837822833492492949164080677447758537004594076278337349131603119783669637745357773063360862965613063819825095212997834689723550502107245144446984007416542923780801007351473039820459592446938552791665595986438966489665598373601412615261325064676112813683911206349137698850059186518524272198317082679297054001323628532623348424448475564693063006306207546440236296699456971289848191080875531625394251200217448195742202739514027157006454526167667709143260148080530872190163681906718518245085016843170513012534380063193087422920719540951439752422821967751215272341617520765834785952652995848030852353104939113582850309241602438007762451052149963003703105351014801237252269804979151251796236118220480543568258095500427784433103662784674926162582140270376273380760442227459464896807284164859183621223368672550698666866307163971123382709873762399561858388610414896797080260833959654635476235994256713673875003759557110393608184822979621213645918758695948628991875483187631644794171910025584651618601047603055024070071089961148476720491645751287825422317360852300274785890249401791901942646831698190015422761601092056219622440379176225266586609227030858387004150020032088969743492642207904917009322376701710089591371559799624853057153668478870631589370438677580311030064047534766688610960363319824351269745916630955905960334973206131903928584603378903244627568148644626432",
+      "lower_tail_bound_numerator": "248408827182748040567981495502185573474498196773624497281646609483115",
+      "lower_tail_bound_denominator": "115792089237316195423570985008687907853269984665640564039457584007913129639936",
+      "collapse_numerator": "55776626406057596946041052069887",
+      "collapse_denominator": "174224571863520493293247799005065324265472",
+      "group_failure_numerator": "285478753847432017991103747684228975367888557925860626093319806174571",
+      "group_failure_denominator": "115792089237316195423570985008687907853269984665640564039457584007913129639936",
+      "source_threshold": "476677020991958",
+      "source_threshold_log2": 48.760005407994704,
+      "source_threshold_over_honest_energy": 55492.50880628335,
+      "norm_slack": 235.56848007805152,
+      "projection_bits_approx": 142.9775308380185,
+      "checks": {
+        "projection_failure_bound": true,
+        "honest_abort_bound": true,
+        "minimal_cap_at_fixed_moment_order": true,
+        "layer_thresholds_halve": true,
+        "terminal_threshold_above_cap": true,
+        "layer_fan_in_no_wrap": true,
+        "threshold_times_divisor_above_cap": true,
+        "source_threshold_below_modulus": true,
+        "canonical_defect_no_wrap": true
+      },
+      "geometries": [
+        {
+          "theta": 0,
+          "radix_exponents": [
+            12,
+            7,
+            7,
+            7
+          ],
+          "radices": [
+            4096,
+            128,
+            128,
+            128
+          ],
+          "matrix_entries_V": 3001600,
+          "retained_prefix_entries_S": 369891200,
+          "retained_entries_including_terminal": 369891360,
+          "forward_after_first_contributions": 12946124800,
+          "verifier_extension_products_P": 22326,
+          "objective_value": 3001600,
+          "layer_fan_in_no_wrap": true
+        },
+        {
+          "theta": 1,
+          "radix_exponents": [
+            17,
+            6,
+            5,
+            5
+          ],
+          "radices": [
+            131072,
+            64,
+            32,
+            32
+          ],
+          "matrix_entries_V": 23704800,
+          "retained_prefix_entries_S": 11653600,
+          "retained_entries_including_terminal": 11653760,
+          "forward_after_first_contributions": 407859200,
+          "verifier_extension_products_P": 148109,
+          "objective_value": 35358400,
+          "layer_fan_in_no_wrap": true
+        },
+        {
+          "theta": 4,
+          "radix_exponents": [
+            18,
+            6,
+            5,
+            4
+          ],
+          "radices": [
+            262144,
+            64,
+            32,
+            16
+          ],
+          "matrix_entries_V": 46552800,
+          "retained_prefix_entries_S": 5826800,
+          "retained_entries_including_terminal": 5826960,
+          "forward_after_first_contributions": 203929600,
+          "verifier_extension_products_P": 276381,
+          "objective_value": 69860000,
+          "layer_fan_in_no_wrap": true
+        }
+      ]
+    }
+  ]
+}

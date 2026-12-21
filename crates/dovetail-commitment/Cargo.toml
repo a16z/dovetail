@@ -1,0 +1,35 @@
+[package]
+workspace = "../.."
+name = "dovetail-commitment"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+homepage.workspace = true
+publish.workspace = true
+description = "Dovetail ML-DSA installed opening profiles and admission checks."
+
+[features]
+# Independent root-row batching for cross-crate comparison tests.
+test-hooks = []
+parallel = ["akita-types/parallel", "akita-challenges/parallel"]
+
+[dependencies]
+jolt-field.workspace = true
+akita-challenges = { workspace = true }
+akita-config = { workspace = true, features = ["root-row-powers", "binary"] }
+akita-error = { workspace = true }
+akita-params = { workspace = true }
+akita-serialization.workspace = true
+akita-types = { workspace = true, features = ["binary", "transcript-keccak"] }
+sha2.workspace = true
+akita-schedules = { workspace = true, features = ["binary"] }
+
+[dev-dependencies]
+serde.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true

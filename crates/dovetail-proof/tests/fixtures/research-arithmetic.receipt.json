@@ -1,0 +1,33 @@
+{
+  "evidence_files": {
+    "crates/mldsa-lane/src/backend.rs": "93fba784962e5a65e9845a02a716623b11edcd7841b48c6b1289b5ce504415ab",
+    "crates/mldsa-lane/src/lib.rs": "143ed4e1ce93352e3ce80a5d321120c846ea2f2d7b2867c1b2f3d3e01d7e7d1b",
+    "crates/mldsa-lane/src/sumcheck.rs": "d01dbd4e9729064e3cf9cc14295334d0a47161f1ebf39c47159ce4f745246206",
+    "jolt/crates/jolt-field/src/solinas/ext.rs": "23e92f1f22bdb1ad1ec0e875d43b1c3bd6b813b03964049f409908a441903f13",
+    "jolt/crates/jolt-field/src/solinas/word.rs": "0f88b0db094d20ec60b1eb3750a115f6ff62befd854a50e9890d7b7ee265471f"
+  },
+  "exporter_sha256": "ba93288d9c7487c0e9c2ecc083abb00887d644bd52b7a344363bccac9b5809c2",
+  "fixture_bytes": 1184,
+  "fixture_sha256": "b37e686dc4edc73cf1e37032a2baa64d9912919c313f88f1c62ff25ef6a6e344",
+  "fixture_version": 1,
+  "format": "S0 framing pattern: eight-byte magic, u64 version, total byte length, fixed record count; canonical little-endian limbs; exact EOF",
+  "inputs": "fixed canonical boundaries, mixed limbs, and zero/one; see exporter",
+  "manifest_overlay": "Isolated backend dependency manifest; remove optional Akita/bootstrap, BN254 and parallel edges; unchanged arithmetic source.",
+  "materialized_tree_sha256": "13dfa21fe15d592c1b615d5e75b2ccc3fa3b126147d9c5f561ce169effa14179",
+  "operations": [
+    "base add/subtract/multiply/inverse",
+    "Ext2 add/subtract/multiply/inverse",
+    "Ext2 affine line"
+  ],
+  "receipt_version": 1,
+  "research_jolt_revision": "72dc6451628d8b1dd794147a1f1cc40be0d77963",
+  "research_overlay_file_count": 90,
+  "research_overlay_sha256": "db1a80548613a130de261ad97e8fa59aa43c961c3a9f4a59a1765d17836086b3",
+  "research_tree_id": "b3c5c1dd0e7ab484468a2831cb75436f1076a168",
+  "research_tree_tag": "research-snapshot-b3c5c1dd",
+  "runner_sha256": "a669916910f942ee28f9448ae028135e776412245a245b975de7b4111e237b81",
+  "rustc": "rustc 1.95.0 (59807616e 2026-04-14)",
+  "scope": "Research lane stock BaseField/OpeningField aliases, compiled from its unchanged Jolt backend; no PCS, relation, or transcript executed.",
+  "source_files_sha256": "75f34c6360ef20208700d2744aac21606b4e7442c1e76b80938a1565fe9df219",
+  "source_unchanged_after_run": true
+}

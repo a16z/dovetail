@@ -1,0 +1,91 @@
+[package]
+workspace = "../.."
+name = "dovetail"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+homepage.workspace = true
+publish.workspace = true
+description = "ML-DSA aggregate statements, bounded transport, prover and verifier."
+
+[features]
+# Enable coarse instrumentation for callers of the facade.
+trace = [
+  "dovetail-prover?/trace",
+  "dovetail-proof/trace",
+  "dovetail-proof-prover?/trace",
+  "dovetail-tables/trace",
+  "dovetail-verifier/trace",
+]
+# Only forward the PCS test seam when a backend is already selected.
+test-hooks = [
+  "akita-transcript/logging-transcript",
+  "akita-pcs?/false-claim-test-seam",
+  "dovetail-proof/test-hooks",
+  "dovetail-proof-prover?/test-hooks",
+  "dovetail-tables/test-hooks",
+]
+prover = [
+  "dovetail-hash/prover",
+  "dovetail-mldsa-arith/prover",
+  "dovetail-tables/prover",
+  "dep:dovetail-proof-prover",
+  "dep:dovetail-prover",
+  "dep:akita-pcs",
+]
+parallel-verifier = [
+  "dovetail-verifier/parallel-verifier",
+  "dovetail-proof-prover?/parallel-cpu",
+]
+parallel = [
+  "parallel-verifier",
+  "prover",
+  "dovetail-tables/parallel",
+  "dovetail-proof/parallel",
+  "dovetail-proof-prover?/parallel",
+  "dovetail-prover?/parallel",
+]
+
+[dependencies]
+dovetail-prover = { workspace = true, optional = true }
+dovetail-verifier.workspace = true
+dovetail-protocol.workspace = true
+dovetail-types.workspace = true
+dovetail-bit-test = { workspace = true, default-features = true }
+dovetail-hash = { workspace = true, default-features = false }
+dovetail-tables = { workspace = true, default-features = false }
+dovetail-mldsa = { workspace = true, default-features = false }
+dovetail-mldsa-arith.workspace = true
+dovetail-commitment = { workspace = true, default-features = true }
+dovetail-proof-prover = { workspace = true, optional = true }
+dovetail-proof = { workspace = true, default-features = false }
+akita-pcs = { workspace = true, optional = true }
+akita-transcript = { workspace = true, features = ["transcript-keccak"] }
+
+[dev-dependencies]
+akita-error.workspace = true
+akita-serialization.workspace = true
+akita-types = { workspace = true, features = ["binary"] }
+jolt-field.workspace = true
+rayon.workspace = true
+sha2.workspace = true
+tracing.workspace = true
+sha3-legacy.workspace = true
+dovetail-keccak-gkr.workspace = true
+dovetail-prover = { workspace = true, features = ["test-support"] }
+dovetail-types = { workspace = true, features = ["test-layout"] }
+# Key generation for the public-record batching test.
+dovetail-mldsa = { workspace = true, default-features = false, features = [
+  "signing",
+] }
+
+[lints]
+workspace = true
+
+[package.metadata.cargo-machete]
+# The workspace test archive selects akita-pcs/transcript-keccak through
+# this optional dependency. The aggregate never imports the backend directly.
+ignored = ["akita-pcs"]

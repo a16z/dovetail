@@ -1,0 +1,27 @@
+[package]
+workspace = "../.."
+name = "dovetail-protocol"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+homepage.workspace = true
+publish.workspace = true
+description = "Shared Dovetail stage outputs, linear claims and transcript operations."
+
+[dependencies]
+dovetail-types.workspace = true
+dovetail-hash.workspace = true
+dovetail-keccak-gkr.workspace = true
+dovetail-bit-test = { workspace = true, default-features = true }
+dovetail-mldsa.workspace = true
+dovetail-mldsa-arith.workspace = true
+dovetail-proof.workspace = true
+akita-error.workspace = true
+akita-transcript.workspace = true
+jolt-field.workspace = true
+
+[lints]
+workspace = true

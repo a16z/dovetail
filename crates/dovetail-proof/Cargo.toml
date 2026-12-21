@@ -1,0 +1,59 @@
+[package]
+workspace = "../.."
+name = "dovetail-proof"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+homepage.workspace = true
+publish.workspace = true
+
+[features]
+default = []
+# Coarse instrumentation, forwarded by the CLI trace opt-in.
+trace = []
+# Test instrumentation must not select a commitment prover.
+test-hooks = [
+  "dovetail-commitment/test-hooks",
+  "akita-transcript/logging-transcript",
+]
+# Reduction storage does not require a commitment backend.
+prover = ["dep:jolt-poly", "akita-transcript/prover"]
+parallel-verifier = [
+  "dep:rayon",
+  "dovetail-commitment/parallel",
+  "akita-verifier/parallel",
+  "akita-types/parallel",
+]
+parallel = ["prover", "parallel-verifier", "dep:rayon"]
+
+[lints]
+workspace = true
+
+[dependencies]
+dovetail-commitment.workspace = true
+akita-serialization.workspace = true
+akita-params.workspace = true
+akita-types = { workspace = true, features = ["binary"] }
+akita-verifier = { workspace = true }
+rayon = { workspace = true, optional = true }
+akita-error = { workspace = true }
+akita-transcript = { workspace = true }
+akita-sumcheck = { workspace = true }
+jolt-field = { workspace = true }
+tracing.workspace = true
+jolt-transcript.workspace = true
+spongefish-v8.workspace = true
+jolt-poly = { workspace = true, optional = true }
+dovetail-keccak-gkr.workspace = true
+
+[dev-dependencies]
+sha2.workspace = true
+# Default verifier tests retain independent reference provers.
+akita-transcript = { workspace = true, features = [
+  "prover",
+  "transcript-keccak",
+] }
+serde_json = { workspace = true }

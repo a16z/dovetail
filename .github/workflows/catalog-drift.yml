@@ -1,0 +1,121 @@
+name: Catalog drift
+
+# Replan all installed sizes per parameter set and compare bytes read-only.
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: ["**"]
+  schedule:
+    - cron: "43 4 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  RUSTFLAGS: -D warnings
+  CARGO_TERM_COLOR: always
+  AKITA_SCHEDULE_GEN_JOBS: "2"
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  changes:
+    name: Detect catalog inputs
+    runs-on: ubuntu-latest
+    outputs:
+      mldsa_required: ${{ steps.paths.outputs.mldsa_required }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - name: Check changed paths
+        id: paths
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT_NAME" = schedule ] || [ "$EVENT_NAME" = workflow_dispatch ] || \
+             [ -z "$BASE_SHA" ] || [ "$BASE_SHA" = 0000000000000000000000000000000000000000 ]; then
+            echo "mldsa_required=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # A force-pushed base can leave BASE_SHA unreachable; verify the catalog then.
+          if ! git diff --no-renames --name-only "$BASE_SHA" "$HEAD_SHA" > "$RUNNER_TEMP/catalog-changed-paths"; then
+            echo "mldsa_required=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          mldsa_required=false
+          while IFS= read -r path; do
+            case "$path" in
+              .github/workflows/catalog-drift.yml|Cargo.toml|Cargo.lock|rust-toolchain.toml)
+                # Root manifests/lockfiles bind the Akita pin and planner policy.
+                mldsa_required=true
+                ;;
+              crates/dovetail/*|crates/dovetail-*/*|specs/scripts/*)
+                # Lane shapes, accepted windows, and audit inputs affect ML-DSA.
+                mldsa_required=true
+                ;;
+            esac
+          done < "$RUNNER_TEMP/catalog-changed-paths"
+          echo "mldsa_required=$mldsa_required" >> "$GITHUB_OUTPUT"
+
+  mldsa-commitment:
+    needs: changes
+    if: needs.changes.outputs.mldsa_required == 'true'
+    name: Verify ML-DSA catalogs
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions-rust-lang/setup-rust-toolchain@3f76200202540b8520e0c156f4476e06c333d410 # v2.0.2
+        with:
+          cache: false
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: catalog-drift-mldsa-commitment
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Rebuild and compare every installed catalog and prefix registry
+        run: |
+          set -euo pipefail
+          cargo test --profile ci --locked -p dovetail-commitment --lib \
+            -- --color never --include-ignored protocol::manifest_tests protocol::root_bounds |
+            tee "$RUNNER_TEMP/catalog-tests"
+          cargo test --profile ci --locked -p dovetail-catalog --bin generate_catalog \
+            -- --color never --include-ignored |
+            tee "$RUNNER_TEMP/generator-tests"
+          for set in 44 65 87; do
+            prefix="test mldsa::mldsa${set}::protocol"
+            grep -Fx "test mldsa${set}::catalog::tests::regenerate_installed_catalogs ... ok" "$RUNNER_TEMP/generator-tests"
+            grep -Fx "test mldsa${set}::catalog::tests::installed_geometry_matches_selected_roster ... ok" "$RUNNER_TEMP/generator-tests"
+            grep -Fx "${prefix}::root_bounds::protocol_dovetail_root_bounds ... ok" "$RUNNER_TEMP/catalog-tests"
+          done
+
+  catalog-drift:
+    name: Catalog drift
+    if: always()
+    needs: [changes, mldsa-commitment]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require every catalog check to pass
+        env:
+          CHANGES: ${{ needs.changes.result }}
+          MLDSA_REQUIRED: ${{ needs.changes.outputs.mldsa_required }}
+          MLDSA: ${{ needs.mldsa-commitment.result }}
+        run: |
+          set -euo pipefail
+          test "$CHANGES" = success
+          if [ "$MLDSA_REQUIRED" = false ]; then
+            echo "No ML-DSA catalog inputs changed"
+            test "$MLDSA" = skipped
+          else
+            test "$MLDSA_REQUIRED" = true
+            echo "ML-DSA catalog verification: $MLDSA"
+            test "$MLDSA" = success
+          fi

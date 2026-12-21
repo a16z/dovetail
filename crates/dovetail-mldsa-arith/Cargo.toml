@@ -1,0 +1,27 @@
+[package]
+workspace = "../.."
+name = "dovetail-mldsa-arith"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+homepage.workspace = true
+publish.workspace = true
+description = "ML-DSA extension, per-key and quotient arithmetic for Dovetail"
+
+[features]
+default = []
+prover = ["dovetail-mldsa/prover"]
+
+[dependencies]
+dovetail-keccak.workspace = true
+dovetail-mldsa.workspace = true
+
+[dev-dependencies]
+hybrid-array.workspace = true
+dovetail-mldsa = { workspace = true, features = ["test-utils"] }
+
+[lints]
+workspace = true

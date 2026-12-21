@@ -1,0 +1,32 @@
+[package]
+workspace = "../.."
+name = "dovetail-bit-test"
+version.workspace = true
+edition = "2021"
+rust-version.workspace = true
+license = "MIT OR Apache-2.0"
+publish = false
+description = "BitTest: unweighted Booleanity defect with a structured ternary norm projection"
+
+[features]
+parallel = ["dep:rayon"]
+
+# The engine benchmark reports the pool's thread count, so it is built only
+# with the pool.
+[[example]]
+name = "engine_bench"
+required-features = ["parallel"]
+
+[dependencies]
+aes.workspace = true
+ctr.workspace = true
+jolt-field = { workspace = true }
+rayon = { workspace = true, optional = true }
+shake = { workspace = true }
+serde = { workspace = true }
+
+[dev-dependencies]
+serde_json = { workspace = true }
+
+[lints]
+workspace = true

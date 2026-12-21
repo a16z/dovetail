@@ -1,0 +1,38 @@
+# Standalone fuzz sub-workspace (same pattern as jolt's crate fuzzers):
+# the separate [workspace] table keeps it out of the root workspace so the
+# nightly-only libfuzzer dependency never enters the main build graph.
+[workspace]
+
+[workspace.dependencies]
+dovetail-mldsa = { path = ".." }
+
+[package]
+name = "dovetail-mldsa-fuzz"
+version = "1.0.0"
+edition = "2021"
+rust-version = "1.99.1"
+license = "MIT OR Apache-2.0"
+authors = ["a16z and LayerZero Labs"]
+repository = "https://github.com/a16z/dovetail"
+homepage = "https://github.com/a16z/dovetail"
+publish = false
+description = "Dovetail fuzzes ML-DSA public key parsing and signature verification."
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+dovetail-mldsa.workspace = true
+
+[[bin]]
+name = "pubkey_parse"
+path = "fuzz_targets/pubkey_parse.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "signature_parse"
+path = "fuzz_targets/signature_parse.rs"
+test = false
+doc = false
