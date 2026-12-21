@@ -25,32 +25,35 @@ use crate::primitives::field::FIELD_WORDS;
 use crate::rmfe::RMFE;
 use crate::witness::BLOCK_WORDS;
 
+/// Groups per 32-pack block (`PACKS / GROUP = 4` for `SKIP = 3`).
+pub const GROUPS_PER_BLOCK: usize = 4;
 /// Packs in a block position.
-pub const PACKS: usize = 2 * GROUP;
-/// Packs the bit-level rounds fold together: half a block.
+pub const PACKS: usize = GROUPS_PER_BLOCK * GROUP;
+/// Packs the bit-level rounds fold together: one quarter of a block (`8` packs).
 pub const GROUP: usize = 1 << SKIP;
 /// Variables indexing the packs of a group.
-pub const SKIP: usize = 4;
+pub const SKIP: usize = 3;
 /// Points of `{0, 1, infinity}^SKIP`, and those of them with a coordinate at infinity.
-pub const TERNARY: usize = 3usize.pow(4);
+pub const TERNARY: usize = 3usize.pow(3);
 pub const MIXED: usize = TERNARY - GROUP;
-/// The mixed points of a block position's two groups, rounded up to whole vectors.
-pub const MIXED_PADDED: usize = (2 * MIXED).next_multiple_of(8);
+/// Total mixed slots across all groups of a block (`4 * 19 = 76`).
+pub const TOTAL_MIXED: usize = GROUPS_PER_BLOCK * MIXED;
+/// The mixed points of a block position's groups, rounded up to whole vectors.
+pub const MIXED_PADDED: usize = TOTAL_MIXED.next_multiple_of(8);
 /// Lanes in each vector of values on the low two Boolean variables.
 const VECTOR_LANES: usize = 4;
-/// New high-variable vectors, beyond the four Boolean assignments.
-const NEW_VECTORS: usize = HIGH.len() - VECTOR_LANES;
-/// Start of the low-variable mixed points after the new vectors' Boolean points.
-const LOW_AT: usize = VECTOR_LANES * NEW_VECTORS;
+/// Start of the low-variable mixed points after `w2 = v0 ^ v1`'s binary points.
+const LOW_AT: usize = VECTOR_LANES;
 /// Start of each high-variable vector's sum over all four low-variable lanes.
-const SUMS_AT: usize = LOW_AT + VECTOR_LANES * HIGH.len();
-/// Whole-vector outputs per group; the remaining lane sums share a final vector.
-const VECTOR_OUTPUTS: usize = MIXED - 1;
-/// Start of the last output of each group.
-const LAST_AT: usize = 2 * VECTOR_OUTPUTS;
-// The extension equations are fixed to four variables, split two by two.
-const _: () = assert!(SKIP == 4 && SUMS_AT + HIGH.len() == MIXED);
-const _: () = assert!(VECTOR_OUTPUTS.is_multiple_of(VECTOR_LANES) && LAST_AT + 2 <= MIXED_PADDED);
+const SUMS_AT: usize = LOW_AT + VECTOR_LANES * 3;
+/// Whole-vector outputs per group (`16` slots = 4 NEON vectors); the 3 lane sums sit at `LAST_AT`.
+const VECTOR_OUTPUTS: usize = SUMS_AT;
+/// Start of the 12 lane-sum outputs (`3` per group x `4` groups).
+const LAST_AT: usize = GROUPS_PER_BLOCK * VECTOR_OUTPUTS;
+// The extension equations are fixed to three variables, split two low + one high.
+const _: () = assert!(SKIP == 3 && SUMS_AT + 3 == MIXED);
+const _: () = assert!(VECTOR_OUTPUTS.is_multiple_of(VECTOR_LANES) && LAST_AT + 12 == TOTAL_MIXED);
+const _: () = assert!(TOTAL_MIXED.is_multiple_of(4) && TOTAL_MIXED <= MIXED_PADDED);
 
 /// Sums of `value * weight word`, a 128-bit product each, laid out as the vector kernel leaves
 /// them: entry `i` of a run of eight sits at `[2 * (i / 8) + i % 2][(i % 8) / 2]`.
@@ -106,55 +109,31 @@ impl SkipAcc {
     }
 }
 
-/// The points of `{0, 1, infinity}^2` of the high two variables, with infinity as 2, in the
-/// order [`extend_group`] builds their values: the four binary points, then the mixed ones.
-const HIGH: [(usize, usize); 9] = [
-    (0, 0),
-    (1, 0),
-    (0, 1),
-    (1, 1),
-    (2, 0),
-    (2, 1),
-    (0, 2),
-    (1, 2),
-    (2, 2),
-];
 /// The mixed points of the low two variables, in the order their values fill a vector.
 const LOW_MIXED: [(usize, usize); 4] = [(2, 0), (2, 1), (0, 2), (1, 2)];
 
-/// The mixed slot of output `i` of group `half` of a block position: each group's first 64 outputs
-/// are whole vectors, and their last outputs share a pair of slots.
+/// The mixed slot of output `i` of group `grp` (`0..4`) of a block position: each group's first
+/// 16 outputs are whole vectors (`0..64`), and its 3 lane sums sit contiguously at `64..76`.
 #[inline(always)]
-pub const fn mixed_slot(half: usize, i: usize) -> usize {
+pub const fn mixed_slot(grp: usize, i: usize) -> usize {
     if i < VECTOR_OUTPUTS {
-        VECTOR_OUTPUTS * half + i
+        VECTOR_OUTPUTS * grp + i
     } else {
-        LAST_AT + half
+        LAST_AT + 3 * grp + (i - VECTOR_OUTPUTS)
     }
 }
 
-/// Extend one group's values on the binary cube to the mixed points of `{0, 1, infinity}^SKIP`:
-/// along each variable, the value at infinity is the sum of the two others.
-///
-/// The values are four vectors of four, the high two variables across the vectors and the low
-/// two within them. Across, there are nine vectors, five of them new. Within each of the nine,
-/// the low variables have five mixed points: four filling a vector, and the sum of all four
-/// lanes. The outputs are the new vectors' binary points, every vector's four low mixed points,
-/// then every vector's lane sum; [`mixed_points`] names each by its ternary digits.
+/// Extend one group's 8 values on `{0, 1}^3` to the 19 mixed points of `{0, 1, infinity}^3`:
+/// writes the 16 vector slots into `out` and returns the 3 lane sums `(2, 2, c2)`.
 #[cfg(any(test, not(aarch64_neon_le)))]
 #[inline(always)]
-fn extend_into_half(v: &[u32; GROUP], out: &mut [u32; VECTOR_OUTPUTS]) -> u32 {
+fn extend_into_group(v: &[u32; GROUP], out: &mut [u32; VECTOR_OUTPUTS]) -> [u32; 3] {
     let q0: [u32; 4] = v[0..4].try_into().unwrap();
     let q1: [u32; 4] = v[4..8].try_into().unwrap();
-    let q2: [u32; 4] = v[8..12].try_into().unwrap();
-    let q3: [u32; 4] = v[12..16].try_into().unwrap();
-    let x = |a: [u32; 4], b: [u32; 4]| [a[0] ^ b[0], a[1] ^ b[1], a[2] ^ b[2], a[3] ^ b[3]];
-    let (w4, w5) = (x(q0, q1), x(q2, q3));
-    let w = [q0, q1, q2, q3, w4, w5, x(q0, q2), x(q1, q3), x(w4, w5)];
-    for (k, wk) in w[4..].iter().enumerate() {
-        out[4 * k..][..4].copy_from_slice(wk);
-    }
-    let mut last_sum = 0u32;
+    let q2: [u32; 4] = [q0[0] ^ q1[0], q0[1] ^ q1[1], q0[2] ^ q1[2], q0[3] ^ q1[3]];
+    out[0..4].copy_from_slice(&q2);
+    let w = [q0, q1, q2];
+    let mut sums = [0u32; 3];
     for (k, wk) in w.iter().enumerate() {
         let m0 = wk[0] ^ wk[1];
         let m1 = wk[2] ^ wk[3];
@@ -164,49 +143,43 @@ fn extend_into_half(v: &[u32; GROUP], out: &mut [u32; VECTOR_OUTPUTS]) -> u32 {
             wk[0] ^ wk[2],
             wk[1] ^ wk[3],
         ]);
-        let sum = m0 ^ m1;
-        if k < HIGH.len() - 1 {
-            out[SUMS_AT + k] = sum;
-        } else {
-            last_sum = sum;
-        }
+        sums[k] = m0 ^ m1;
     }
-    last_sum
+    sums
 }
 
 #[cfg(test)]
 pub fn extend_group(v: &[u32; GROUP]) -> [u32; MIXED] {
     let mut out = [0u32; MIXED];
-    let last = extend_into_half(v, (&mut out[..VECTOR_OUTPUTS]).try_into().unwrap());
-    out[VECTOR_OUTPUTS] = last;
+    let sums = extend_into_group(v, (&mut out[..VECTOR_OUTPUTS]).try_into().unwrap());
+    out[VECTOR_OUTPUTS..].copy_from_slice(&sums);
     out
 }
 
 /// The ternary index of each output of [`extend_group`]: variable `k`'s point is its `k`-th
 /// digit, with infinity as 2.
 pub fn mixed_points() -> [usize; MIXED] {
-    let index = |(c0, c1): (usize, usize), (c2, c3): (usize, usize)| c0 + 3 * c1 + 9 * c2 + 27 * c3;
+    let index = |(c0, c1): (usize, usize), c2: usize| c0 + 3 * c1 + 9 * c2;
     std::array::from_fn(|i| match i {
-        0..LOW_AT => index(((i % 4) & 1, (i % 4) >> 1), HIGH[4 + i / 4]),
-        LOW_AT..SUMS_AT => index(LOW_MIXED[(i - LOW_AT) % 4], HIGH[(i - LOW_AT) / 4]),
-        _ => index((2, 2), HIGH[i - SUMS_AT]),
+        0..LOW_AT => index(((i % 4) & 1, (i % 4) >> 1), 2),
+        LOW_AT..SUMS_AT => index(LOW_MIXED[(i - LOW_AT) % 4], (i - LOW_AT) / 4),
+        _ => index((2, 2), i - SUMS_AT),
     })
 }
 
-/// Both groups of a block position, at their [`mixed_slot`]s.
+/// All four groups of a block position, at their [`mixed_slot`]s.
 #[cfg(any(test, not(aarch64_neon_le)))]
 #[inline(always)]
 pub fn extend(packs: &[u32; PACKS], out: &mut [u32; MIXED_PADDED]) {
-    let last0 = extend_into_half(
-        packs[..GROUP].try_into().unwrap(),
-        (&mut out[..VECTOR_OUTPUTS]).try_into().unwrap(),
-    );
-    let last1 = extend_into_half(
-        packs[GROUP..].try_into().unwrap(),
-        (&mut out[VECTOR_OUTPUTS..LAST_AT]).try_into().unwrap(),
-    );
-    out[LAST_AT] = last0;
-    out[LAST_AT + 1] = last1;
+    for grp in 0..GROUPS_PER_BLOCK {
+        let sums = extend_into_group(
+            packs[grp * GROUP..(grp + 1) * GROUP].try_into().unwrap(),
+            (&mut out[grp * VECTOR_OUTPUTS..(grp + 1) * VECTOR_OUTPUTS])
+                .try_into()
+                .unwrap(),
+        );
+        out[LAST_AT + 3 * grp..LAST_AT + 3 * grp + 3].copy_from_slice(&sums);
+    }
 }
 
 /// [`extend`] of [`embed`].
@@ -724,10 +697,10 @@ mod tests {
 
     #[test]
     fn mixed_slots_cover_both_groups_once() {
-        let slots: std::collections::BTreeSet<usize> = (0..2)
+        let slots: std::collections::BTreeSet<usize> = (0..GROUPS_PER_BLOCK)
             .flat_map(|h| (0..MIXED).map(move |i| mixed_slot(h, i)))
             .collect();
-        assert_eq!(slots, (0..2 * MIXED).collect());
+        assert_eq!(slots, (0..TOTAL_MIXED).collect());
     }
 
     #[test]

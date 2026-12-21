@@ -51,7 +51,7 @@ mod open;
 #[allow(unsafe_code)] // Pointer wrapper requires bounded, disjoint writes.
 mod parallel;
 #[cfg(feature = "prover")]
-#[allow(clippy::inline_always)]
+#[allow(clippy::inline_always, dead_code)]
 mod power;
 mod primitives;
 #[cfg(feature = "prover")]

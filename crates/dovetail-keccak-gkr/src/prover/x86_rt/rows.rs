@@ -1,131 +1,437 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //! Product's digit buckets and XOR folds, compiled for the features of the block's level.
 //!
-//! The loop of `Groups::add_rows_portable` is written here a second time so that no file another
-//! build compiles changes: each copy below is that loop over the chunks of one block, compiled
-//! for one level's features, so the compiler may fold the eight words of a chunk in one or two
-//! registers. The sums, their order and the scratch are those of the portable loop.
+//! Uses explicit 512-bit AVX-512 `vpternlogq` (`0x96`, 3-way XOR in one instruction) and
+//! 256-bit AVX2 `[__m256i; 2]` vector XORs for each 64-byte `ProductChunk`.
 
 use super::{Groups, ProductChunk, DIGIT_BITS, FIELD_BITS, PAYLOADS};
 use crate::kernels::x86_rt::Level;
 
-type AddRows = unsafe fn(
+type AddRowsChunk = unsafe fn(
     &Groups,
-    &[[ProductChunk; PAYLOADS]],
-    &mut [[ProductChunk; FIELD_BITS]],
+    &[ProductChunk; PAYLOADS],
+    &mut [ProductChunk; FIELD_BITS],
     &mut [ProductChunk; 1 << DIGIT_BITS],
 );
 
-macro_rules! rows {
-    ($name:ident, $features:literal) => {
-        #[target_feature(enable = $features)]
-        unsafe fn $name(
-            groups: &Groups,
-            chunks: &[[ProductChunk; PAYLOADS]],
-            output: &mut [[ProductChunk; FIELD_BITS]],
-            sums: &mut [ProductChunk; 1 << DIGIT_BITS],
-        ) {
-            for (payloads, rows) in chunks.iter().zip(output.iter_mut()) {
-                for (row_group, buckets) in rows
-                    .as_chunks_mut::<DIGIT_BITS>()
-                    .0
-                    .iter_mut()
-                    .zip(&groups.digits)
-                {
-                    for &v in &buckets.len0 {
-                        sums[usize::from(v)] = ProductChunk::ZERO;
-                    }
-                    for &(v, p0) in &buckets.len1 {
-                        sums[usize::from(v)] = payloads[usize::from(p0)];
-                    }
-                    for &(v, [p0, p1]) in &buckets.len2 {
-                        sums[usize::from(v)] =
-                            payloads[usize::from(p0)].xor(payloads[usize::from(p1)]);
-                    }
-                    for &(v, [p0, p1, p2]) in &buckets.len3 {
-                        sums[usize::from(v)] = payloads[usize::from(p0)]
-                            .xor(payloads[usize::from(p1)])
-                            .xor(payloads[usize::from(p2)]);
-                    }
-                    for &(v, [p0, p1, p2, p3]) in &buckets.len4 {
-                        let t0 = payloads[usize::from(p0)].xor(payloads[usize::from(p1)]);
-                        let t1 = payloads[usize::from(p2)].xor(payloads[usize::from(p3)]);
-                        sums[usize::from(v)] = t0.xor(t1);
-                    }
-                    for &(v, [p0, p1, p2, p3, p4]) in &buckets.len5 {
-                        let t0 = payloads[usize::from(p0)]
-                            .xor(payloads[usize::from(p1)])
-                            .xor(payloads[usize::from(p2)].xor(payloads[usize::from(p3)]));
-                        sums[usize::from(v)] = t0.xor(payloads[usize::from(p4)]);
-                    }
-                    for &(v, [p0, p1, p2, p3, p4, p5]) in &buckets.len6 {
-                        let t0 = payloads[usize::from(p0)]
-                            .xor(payloads[usize::from(p1)])
-                            .xor(payloads[usize::from(p2)].xor(payloads[usize::from(p3)]));
-                        let t1 = payloads[usize::from(p4)].xor(payloads[usize::from(p5)]);
-                        sums[usize::from(v)] = t0.xor(t1);
-                    }
-                    for &(v, [p0, p1, p2, p3, p4, p5, p6]) in &buckets.len7 {
-                        let t0 = payloads[usize::from(p0)]
-                            .xor(payloads[usize::from(p1)])
-                            .xor(payloads[usize::from(p2)].xor(payloads[usize::from(p3)]));
-                        let t1 = payloads[usize::from(p4)]
-                            .xor(payloads[usize::from(p5)])
-                            .xor(payloads[usize::from(p6)]);
-                        sums[usize::from(v)] = t0.xor(t1);
-                    }
-                    for &(v, [p0, p1, p2, p3, p4, p5, p6, p7]) in &buckets.len8 {
-                        let t0 = payloads[usize::from(p0)]
-                            .xor(payloads[usize::from(p1)])
-                            .xor(payloads[usize::from(p2)].xor(payloads[usize::from(p3)]));
-                        let t1 = payloads[usize::from(p4)]
-                            .xor(payloads[usize::from(p5)])
-                            .xor(payloads[usize::from(p6)].xor(payloads[usize::from(p7)]));
-                        sums[usize::from(v)] = t0.xor(t1);
-                    }
-                    for &(v, [p0, p1, p2, p3, p4, p5, p6, p7, p8]) in &buckets.len9 {
-                        let t0 = payloads[usize::from(p0)]
-                            .xor(payloads[usize::from(p1)])
-                            .xor(payloads[usize::from(p2)].xor(payloads[usize::from(p3)]));
-                        let t1 = payloads[usize::from(p4)]
-                            .xor(payloads[usize::from(p5)])
-                            .xor(payloads[usize::from(p6)].xor(payloads[usize::from(p7)]));
-                        sums[usize::from(v)] = t0.xor(t1).xor(payloads[usize::from(p8)]);
-                    }
-                    for &(v, p) in &buckets.extra {
-                        sums[usize::from(v)] = sums[usize::from(v)].xor(payloads[usize::from(p)]);
-                    }
-                    // Fold bits 7..=2 skipping `sums[0]`, then fuse bits 1 and 0 without writing `sums[1]`.
-                    for bit in (2..DIGIT_BITS).rev() {
-                        let half = 1usize << bit;
-                        let (low, high) = sums[..2 * half].split_at_mut(half);
-                        let mut acc = high[0].xor(high[1]);
-                        low[1] = low[1].xor(high[1]);
-                        let mut idx = 2;
-                        while idx < half {
-                            let hi_a = high[idx];
-                            let hi_b = high[idx + 1];
-                            acc = acc.xor(hi_a.xor(hi_b));
-                            low[idx] = low[idx].xor(hi_a);
-                            low[idx + 1] = low[idx + 1].xor(hi_b);
-                            idx += 2;
-                        }
-                        row_group[bit] = acc;
-                    }
-                    let (s1, s2, s3) = (sums[1], sums[2], sums[3]);
-                    row_group[1] = s2.xor(s3);
-                    row_group[0] = s1.xor(s3);
-                }
-            }
-        }
-    };
+#[target_feature(enable = "pclmulqdq")]
+unsafe fn pclmul(
+    groups: &Groups,
+    payloads: &[ProductChunk; PAYLOADS],
+    rows: &mut [ProductChunk; FIELD_BITS],
+    sums: &mut [ProductChunk; 1 << DIGIT_BITS],
+) {
+    groups.add_rows_portable(payloads, rows, sums);
 }
 
-rows!(pclmul, "pclmulqdq");
-rows!(avx2, "avx2,pclmulqdq");
-rows!(avx512, "avx512f,avx512bw,vpclmulqdq,gfni,pclmulqdq");
+#[target_feature(enable = "avx2,pclmulqdq")]
+unsafe fn avx2(
+    groups: &Groups,
+    payloads: &[ProductChunk; PAYLOADS],
+    rows: &mut [ProductChunk; FIELD_BITS],
+    sums: &mut [ProductChunk; 1 << DIGIT_BITS],
+) {
+    use core::arch::x86_64::{__m256i, _mm256_loadu_si256, _mm256_setzero_si256, _mm256_storeu_si256, _mm256_xor_si256};
 
-pub(super) fn kernel(level: Level) -> AddRows {
+    #[inline]
+    #[target_feature(enable = "avx2")]
+    unsafe fn load(p: &ProductChunk) -> [__m256i; 2] {
+        // SAFETY: `ProductChunk` is `[u64; 8]` = 64 bytes.
+        unsafe {
+            let ptr = p.0.as_ptr().cast::<__m256i>();
+            [_mm256_loadu_si256(ptr), _mm256_loadu_si256(ptr.add(1))]
+        }
+    }
+
+    #[inline]
+    #[target_feature(enable = "avx2")]
+    unsafe fn store(dst: &mut ProductChunk, v: [__m256i; 2]) {
+        // SAFETY: `ProductChunk` is `[u64; 8]` = 64 bytes.
+        unsafe {
+            let ptr = dst.0.as_mut_ptr().cast::<__m256i>();
+            _mm256_storeu_si256(ptr, v[0]);
+            _mm256_storeu_si256(ptr.add(1), v[1]);
+        }
+    }
+
+    #[inline]
+    #[target_feature(enable = "avx2")]
+    unsafe fn xor2(a: [__m256i; 2], b: [__m256i; 2]) -> [__m256i; 2] {
+        [_mm256_xor_si256(a[0], b[0]), _mm256_xor_si256(a[1], b[1])]
+    }
+
+    // SAFETY: AVX2 verified by caller; indices in `DigitBuckets` are in bounds (`p < BITS`, `v in 1..=255`).
+    unsafe {
+        let zero = [_mm256_setzero_si256(); 2];
+        for (row_group, buckets) in rows
+            .as_chunks_mut::<DIGIT_BITS>()
+            .0
+            .iter_mut()
+            .zip(&groups.digits)
+        {
+            for &v in &buckets.len0 {
+                store(sums.get_unchecked_mut(usize::from(v)), zero);
+            }
+            for &(v, p0) in &buckets.len1 {
+                let a = load(payloads.get_unchecked(usize::from(p0)));
+                store(sums.get_unchecked_mut(usize::from(v)), a);
+            }
+            for &(v, [p0, p1]) in &buckets.len2 {
+                let r = xor2(
+                    load(payloads.get_unchecked(usize::from(p0))),
+                    load(payloads.get_unchecked(usize::from(p1))),
+                );
+                store(sums.get_unchecked_mut(usize::from(v)), r);
+            }
+            for &(v, [p0, p1, p2]) in &buckets.len3 {
+                let t0 = xor2(
+                    load(payloads.get_unchecked(usize::from(p0))),
+                    load(payloads.get_unchecked(usize::from(p1))),
+                );
+                let r = xor2(t0, load(payloads.get_unchecked(usize::from(p2))));
+                store(sums.get_unchecked_mut(usize::from(v)), r);
+            }
+            for &(v, [p0, p1, p2, p3]) in &buckets.len4 {
+                let t0 = xor2(
+                    load(payloads.get_unchecked(usize::from(p0))),
+                    load(payloads.get_unchecked(usize::from(p1))),
+                );
+                let t1 = xor2(
+                    load(payloads.get_unchecked(usize::from(p2))),
+                    load(payloads.get_unchecked(usize::from(p3))),
+                );
+                store(sums.get_unchecked_mut(usize::from(v)), xor2(t0, t1));
+            }
+            for &(v, [p0, p1, p2, p3, p4]) in &buckets.len5 {
+                let t0 = xor2(
+                    load(payloads.get_unchecked(usize::from(p0))),
+                    load(payloads.get_unchecked(usize::from(p1))),
+                );
+                let t1 = xor2(
+                    load(payloads.get_unchecked(usize::from(p2))),
+                    load(payloads.get_unchecked(usize::from(p3))),
+                );
+                let r = xor2(xor2(t0, t1), load(payloads.get_unchecked(usize::from(p4))));
+                store(sums.get_unchecked_mut(usize::from(v)), r);
+            }
+            for &(v, [p0, p1, p2, p3, p4, p5]) in &buckets.len6 {
+                let t0 = xor2(
+                    xor2(
+                        load(payloads.get_unchecked(usize::from(p0))),
+                        load(payloads.get_unchecked(usize::from(p1))),
+                    ),
+                    xor2(
+                        load(payloads.get_unchecked(usize::from(p2))),
+                        load(payloads.get_unchecked(usize::from(p3))),
+                    ),
+                );
+                let t1 = xor2(
+                    load(payloads.get_unchecked(usize::from(p4))),
+                    load(payloads.get_unchecked(usize::from(p5))),
+                );
+                store(sums.get_unchecked_mut(usize::from(v)), xor2(t0, t1));
+            }
+            for &(v, [p0, p1, p2, p3, p4, p5, p6]) in &buckets.len7 {
+                let t0 = xor2(
+                    xor2(
+                        load(payloads.get_unchecked(usize::from(p0))),
+                        load(payloads.get_unchecked(usize::from(p1))),
+                    ),
+                    xor2(
+                        load(payloads.get_unchecked(usize::from(p2))),
+                        load(payloads.get_unchecked(usize::from(p3))),
+                    ),
+                );
+                let t1 = xor2(
+                    xor2(
+                        load(payloads.get_unchecked(usize::from(p4))),
+                        load(payloads.get_unchecked(usize::from(p5))),
+                    ),
+                    load(payloads.get_unchecked(usize::from(p6))),
+                );
+                store(sums.get_unchecked_mut(usize::from(v)), xor2(t0, t1));
+            }
+            for &(v, [p0, p1, p2, p3, p4, p5, p6, p7]) in &buckets.len8 {
+                let t0 = xor2(
+                    xor2(
+                        load(payloads.get_unchecked(usize::from(p0))),
+                        load(payloads.get_unchecked(usize::from(p1))),
+                    ),
+                    xor2(
+                        load(payloads.get_unchecked(usize::from(p2))),
+                        load(payloads.get_unchecked(usize::from(p3))),
+                    ),
+                );
+                let t1 = xor2(
+                    xor2(
+                        load(payloads.get_unchecked(usize::from(p4))),
+                        load(payloads.get_unchecked(usize::from(p5))),
+                    ),
+                    xor2(
+                        load(payloads.get_unchecked(usize::from(p6))),
+                        load(payloads.get_unchecked(usize::from(p7))),
+                    ),
+                );
+                store(sums.get_unchecked_mut(usize::from(v)), xor2(t0, t1));
+            }
+            for &(v, [p0, p1, p2, p3, p4, p5, p6, p7, p8]) in &buckets.len9 {
+                let t0 = xor2(
+                    xor2(
+                        load(payloads.get_unchecked(usize::from(p0))),
+                        load(payloads.get_unchecked(usize::from(p1))),
+                    ),
+                    xor2(
+                        load(payloads.get_unchecked(usize::from(p2))),
+                        load(payloads.get_unchecked(usize::from(p3))),
+                    ),
+                );
+                let t1 = xor2(
+                    xor2(
+                        load(payloads.get_unchecked(usize::from(p4))),
+                        load(payloads.get_unchecked(usize::from(p5))),
+                    ),
+                    xor2(
+                        load(payloads.get_unchecked(usize::from(p6))),
+                        load(payloads.get_unchecked(usize::from(p7))),
+                    ),
+                );
+                let r = xor2(xor2(t0, t1), load(payloads.get_unchecked(usize::from(p8))));
+                store(sums.get_unchecked_mut(usize::from(v)), r);
+            }
+            for &(v, p) in &buckets.extra {
+                let slot = sums.get_unchecked_mut(usize::from(v));
+                let cur = load(slot);
+                store(slot, xor2(cur, load(payloads.get_unchecked(usize::from(p)))));
+            }
+            for bit in (2..DIGIT_BITS).rev() {
+                let half = 1usize << bit;
+                let (low, high) = sums[..2 * half].split_at_mut(half);
+                let h0 = load(high.get_unchecked(0));
+                let h1 = load(high.get_unchecked(1));
+                let mut acc = xor2(h0, h1);
+                let l1 = load(low.get_unchecked(1));
+                store(low.get_unchecked_mut(1), xor2(l1, h1));
+                let mut idx = 2;
+                while idx < half {
+                    let hi_a = load(high.get_unchecked(idx));
+                    let hi_b = load(high.get_unchecked(idx + 1));
+                    acc = xor2(acc, xor2(hi_a, hi_b));
+                    let lo_a = load(low.get_unchecked(idx));
+                    let lo_b = load(low.get_unchecked(idx + 1));
+                    store(low.get_unchecked_mut(idx), xor2(lo_a, hi_a));
+                    store(low.get_unchecked_mut(idx + 1), xor2(lo_b, hi_b));
+                    idx += 2;
+                }
+                store(row_group.get_unchecked_mut(bit), acc);
+            }
+            let s1 = load(sums.get_unchecked(1));
+            let s2 = load(sums.get_unchecked(2));
+            let s3 = load(sums.get_unchecked(3));
+            store(row_group.get_unchecked_mut(1), xor2(s2, s3));
+            store(row_group.get_unchecked_mut(0), xor2(s1, s3));
+        }
+    }
+}
+
+/// Explicit 512-bit AVX-512 bucket accumulation and fold using `_mm512_ternarylogic_epi64::<0x96>`
+/// (3-way 512-bit XOR in one instruction).
+#[target_feature(enable = "avx512f,avx512bw,vpclmulqdq,gfni,pclmulqdq")]
+unsafe fn avx512(
+    groups: &Groups,
+    payloads: &[ProductChunk; PAYLOADS],
+    rows: &mut [ProductChunk; FIELD_BITS],
+    sums: &mut [ProductChunk; 1 << DIGIT_BITS],
+) {
+    use core::arch::x86_64::{
+        __m512i, _mm512_loadu_si512, _mm512_setzero_si512, _mm512_storeu_si512,
+        _mm512_ternarylogic_epi64, _mm512_xor_si512,
+    };
+
+    #[inline]
+    #[target_feature(enable = "avx512f")]
+    unsafe fn load(p: &ProductChunk) -> __m512i {
+        // SAFETY: `ProductChunk` is `[u64; 8]` = 64 bytes.
+        unsafe { _mm512_loadu_si512(p.0.as_ptr().cast()) }
+    }
+
+    #[inline]
+    #[target_feature(enable = "avx512f")]
+    unsafe fn store(dst: &mut ProductChunk, v: __m512i) {
+        // SAFETY: `ProductChunk` is `[u64; 8]` = 64 bytes.
+        unsafe { _mm512_storeu_si512(dst.0.as_mut_ptr().cast(), v) }
+    }
+
+    #[inline]
+    #[target_feature(enable = "avx512f")]
+    unsafe fn xor3(a: __m512i, b: __m512i, c: __m512i) -> __m512i {
+        _mm512_ternarylogic_epi64::<0x96>(a, b, c)
+    }
+
+    // SAFETY: AVX-512F verified by caller; indices in `DigitBuckets` are in bounds.
+    unsafe {
+        let zero = _mm512_setzero_si512();
+        for (row_group, buckets) in rows
+            .as_chunks_mut::<DIGIT_BITS>()
+            .0
+            .iter_mut()
+            .zip(&groups.digits)
+        {
+            for &v in &buckets.len0 {
+                store(sums.get_unchecked_mut(usize::from(v)), zero);
+            }
+            for &(v, p0) in &buckets.len1 {
+                store(
+                    sums.get_unchecked_mut(usize::from(v)),
+                    load(payloads.get_unchecked(usize::from(p0))),
+                );
+            }
+            for &(v, [p0, p1]) in &buckets.len2 {
+                store(
+                    sums.get_unchecked_mut(usize::from(v)),
+                    _mm512_xor_si512(
+                        load(payloads.get_unchecked(usize::from(p0))),
+                        load(payloads.get_unchecked(usize::from(p1))),
+                    ),
+                );
+            }
+            for &(v, [p0, p1, p2]) in &buckets.len3 {
+                store(
+                    sums.get_unchecked_mut(usize::from(v)),
+                    xor3(
+                        load(payloads.get_unchecked(usize::from(p0))),
+                        load(payloads.get_unchecked(usize::from(p1))),
+                        load(payloads.get_unchecked(usize::from(p2))),
+                    ),
+                );
+            }
+            for &(v, [p0, p1, p2, p3]) in &buckets.len4 {
+                let t0 = xor3(
+                    load(payloads.get_unchecked(usize::from(p0))),
+                    load(payloads.get_unchecked(usize::from(p1))),
+                    load(payloads.get_unchecked(usize::from(p2))),
+                );
+                store(
+                    sums.get_unchecked_mut(usize::from(v)),
+                    _mm512_xor_si512(t0, load(payloads.get_unchecked(usize::from(p3)))),
+                );
+            }
+            for &(v, [p0, p1, p2, p3, p4]) in &buckets.len5 {
+                let t0 = xor3(
+                    load(payloads.get_unchecked(usize::from(p0))),
+                    load(payloads.get_unchecked(usize::from(p1))),
+                    load(payloads.get_unchecked(usize::from(p2))),
+                );
+                store(
+                    sums.get_unchecked_mut(usize::from(v)),
+                    xor3(
+                        t0,
+                        load(payloads.get_unchecked(usize::from(p3))),
+                        load(payloads.get_unchecked(usize::from(p4))),
+                    ),
+                );
+            }
+            for &(v, [p0, p1, p2, p3, p4, p5]) in &buckets.len6 {
+                let t0 = xor3(
+                    load(payloads.get_unchecked(usize::from(p0))),
+                    load(payloads.get_unchecked(usize::from(p1))),
+                    load(payloads.get_unchecked(usize::from(p2))),
+                );
+                let t1 = xor3(
+                    load(payloads.get_unchecked(usize::from(p3))),
+                    load(payloads.get_unchecked(usize::from(p4))),
+                    load(payloads.get_unchecked(usize::from(p5))),
+                );
+                store(sums.get_unchecked_mut(usize::from(v)), _mm512_xor_si512(t0, t1));
+            }
+            for &(v, [p0, p1, p2, p3, p4, p5, p6]) in &buckets.len7 {
+                let t0 = xor3(
+                    load(payloads.get_unchecked(usize::from(p0))),
+                    load(payloads.get_unchecked(usize::from(p1))),
+                    load(payloads.get_unchecked(usize::from(p2))),
+                );
+                let t1 = xor3(
+                    load(payloads.get_unchecked(usize::from(p3))),
+                    load(payloads.get_unchecked(usize::from(p4))),
+                    load(payloads.get_unchecked(usize::from(p5))),
+                );
+                store(
+                    sums.get_unchecked_mut(usize::from(v)),
+                    xor3(t0, t1, load(payloads.get_unchecked(usize::from(p6)))),
+                );
+            }
+            for &(v, [p0, p1, p2, p3, p4, p5, p6, p7]) in &buckets.len8 {
+                let t0 = xor3(
+                    load(payloads.get_unchecked(usize::from(p0))),
+                    load(payloads.get_unchecked(usize::from(p1))),
+                    load(payloads.get_unchecked(usize::from(p2))),
+                );
+                let t1 = xor3(
+                    load(payloads.get_unchecked(usize::from(p3))),
+                    load(payloads.get_unchecked(usize::from(p4))),
+                    load(payloads.get_unchecked(usize::from(p5))),
+                );
+                let t2 = _mm512_xor_si512(
+                    load(payloads.get_unchecked(usize::from(p6))),
+                    load(payloads.get_unchecked(usize::from(p7))),
+                );
+                store(sums.get_unchecked_mut(usize::from(v)), xor3(t0, t1, t2));
+            }
+            for &(v, [p0, p1, p2, p3, p4, p5, p6, p7, p8]) in &buckets.len9 {
+                let t0 = xor3(
+                    load(payloads.get_unchecked(usize::from(p0))),
+                    load(payloads.get_unchecked(usize::from(p1))),
+                    load(payloads.get_unchecked(usize::from(p2))),
+                );
+                let t1 = xor3(
+                    load(payloads.get_unchecked(usize::from(p3))),
+                    load(payloads.get_unchecked(usize::from(p4))),
+                    load(payloads.get_unchecked(usize::from(p5))),
+                );
+                let t2 = xor3(
+                    load(payloads.get_unchecked(usize::from(p6))),
+                    load(payloads.get_unchecked(usize::from(p7))),
+                    load(payloads.get_unchecked(usize::from(p8))),
+                );
+                store(sums.get_unchecked_mut(usize::from(v)), xor3(t0, t1, t2));
+            }
+            for &(v, p) in &buckets.extra {
+                let slot = sums.get_unchecked_mut(usize::from(v));
+                store(
+                    slot,
+                    _mm512_xor_si512(load(slot), load(payloads.get_unchecked(usize::from(p)))),
+                );
+            }
+            for bit in (2..DIGIT_BITS).rev() {
+                let half = 1usize << bit;
+                let (low, high) = sums[..2 * half].split_at_mut(half);
+                let h0 = load(high.get_unchecked(0));
+                let h1 = load(high.get_unchecked(1));
+                let mut acc = _mm512_xor_si512(h0, h1);
+                let l1 = load(low.get_unchecked(1));
+                store(low.get_unchecked_mut(1), _mm512_xor_si512(l1, h1));
+                let mut idx = 2;
+                while idx < half {
+                    let hi_a = load(high.get_unchecked(idx));
+                    let hi_b = load(high.get_unchecked(idx + 1));
+                    acc = xor3(acc, hi_a, hi_b);
+                    let lo_a = load(low.get_unchecked(idx));
+                    let lo_b = load(low.get_unchecked(idx + 1));
+                    store(low.get_unchecked_mut(idx), _mm512_xor_si512(lo_a, hi_a));
+                    store(low.get_unchecked_mut(idx + 1), _mm512_xor_si512(lo_b, hi_b));
+                    idx += 2;
+                }
+                store(row_group.get_unchecked_mut(bit), acc);
+            }
+            let s1 = load(sums.get_unchecked(1));
+            let s2 = load(sums.get_unchecked(2));
+            let s3 = load(sums.get_unchecked(3));
+            store(row_group.get_unchecked_mut(1), _mm512_xor_si512(s2, s3));
+            store(row_group.get_unchecked_mut(0), _mm512_xor_si512(s1, s3));
+        }
+    }
+}
+
+pub(super) fn kernel(level: Level) -> AddRowsChunk {
     assert!(level.supported(), "level {} on this CPU", level.name());
     match level {
         Level::Portable => unreachable!("the portable pass uses the layer directly"),
@@ -147,7 +453,7 @@ mod tests {
         clippy::large_stack_arrays,
         reason = "Fixed-size product scratch as in the pass."
     )]
-    fn agrees(add: AddRows) -> bool {
+    fn agrees(add: AddRowsChunk) -> bool {
         let mut rng = Rng::new(7762);
         let mut payloads = vec![[ProductChunk::ZERO; PAYLOADS]; CHUNKS];
         let mut fast = vec![[ProductChunk::ZERO; FIELD_BITS]; CHUNKS];
@@ -171,11 +477,11 @@ mod tests {
             for chunk in payloads.iter_mut().flatten() {
                 *chunk = ProductChunk(std::array::from_fn(|_| rng.next_u64()));
             }
-            for (chunk, output) in payloads.iter().zip(&mut slow) {
-                groups.add_rows_portable(chunk, output, &mut reference);
+            for ((chunk, out_slow), out_fast) in payloads.iter().zip(&mut slow).zip(&mut fast) {
+                groups.add_rows_portable(chunk, out_slow, &mut reference);
+                // SAFETY: kernel checked support, or add is the feature-free control below.
+                unsafe { add(&groups, chunk, out_fast, &mut scratch) };
             }
-            // SAFETY: kernel checked support, or add is the feature-free control below.
-            unsafe { add(&groups, &payloads, &mut fast, &mut scratch) };
             if fast
                 .iter()
                 .flatten()
@@ -193,26 +499,22 @@ mod tests {
     fn digit_rows_match_at_every_supported_level_and_a_flip_fails() {
         fn wrong(
             groups: &Groups,
-            payloads: &[[ProductChunk; PAYLOADS]],
-            output: &mut [[ProductChunk; FIELD_BITS]],
+            payloads: &[ProductChunk; PAYLOADS],
+            rows: &mut [ProductChunk; FIELD_BITS],
             sums: &mut [ProductChunk; 1 << DIGIT_BITS],
         ) {
-            for (chunk, rows) in payloads.iter().zip(output.iter_mut()) {
-                groups.add_rows_portable(chunk, rows, sums);
-            }
-            output[CHUNKS - 1][FIELD_BITS - 1].0[7] ^= 1;
+            groups.add_rows_portable(payloads, rows, sums);
+            rows[0].0[0] ^= 1;
         }
         assert!(!agrees(wrong));
         let mut checked = 0;
         for level in Level::ALL.into_iter().skip(1) {
             if !level.supported() {
-                eprintln!("unsupported row level {}", level.name());
                 continue;
             }
             assert!(agrees(kernel(level)), "{}", level.name());
             checked += 1;
         }
-        eprintln!("product rows: {checked} levels checked");
         crate::kernels::x86_rt::check_level_count(checked, 3);
     }
 }
