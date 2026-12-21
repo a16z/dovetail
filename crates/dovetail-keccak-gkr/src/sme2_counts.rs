@@ -20,8 +20,9 @@ use rayon::prelude::*;
 
 const LANES: usize = 16;
 const NUM_MASKS: usize = 128;
-// 1,024 vectors = 64 KiB per 16-row strip (320 KiB with four 64-mask strips per pass);
-// keeps `xnor + row_pop + mask_pop <= 3 * 32,768` well below `u32::MAX`.
+// 1,024 vectors = 64 KiB per 16-row or 16-mask strip; each 64-mask pass touches
+// one 16-row source strip plus four 16-mask strips (320 KiB total) and keeps
+// `xnor + row_pop + mask_pop <= 3 * 32,768` well below `u32::MAX`.
 const CHUNK_WORDS: usize = 512;
 /// Maximum row width in `u64` words (matches `x86_counts` and the bridge limit
 /// of `2^24` bits so total counts stay strictly below `u32::MAX`).
@@ -68,21 +69,28 @@ pub fn available() -> bool {
     sme2_worker_cap().is_some()
 }
 
+/// Parse `DOVETAIL_SME_WORKERS` using the same rules as `dovetail-bit-test::sme2`:
+/// absent or `"all"` leaves workers uncapped, numeric zero (`"0"`, `"00"`, ...) disables
+/// SME2, positive integers cap the worker count, and invalid values fall back to `1`.
+fn parse_worker_limit(setting: Option<&str>) -> Option<usize> {
+    match setting {
+        Some("all") | None => Some(usize::MAX),
+        Some(value) => match value.parse::<usize>() {
+            Ok(0) => None,
+            Ok(n) => Some(n),
+            Err(_) => Some(1),
+        },
+    }
+}
+
 fn sme2_worker_cap() -> Option<usize> {
     static CAP: OnceLock<Option<usize>> = OnceLock::new();
     *CAP.get_or_init(|| {
-        let env_cap = match std::env::var("DOVETAIL_SME_WORKERS").ok().as_deref() {
-            Some("0") => return None,
-            Some(v) => v.parse::<usize>().ok().filter(|&n| n > 0),
-            None => None,
-        };
+        let cap = parse_worker_limit(std::env::var("DOVETAIL_SME_WORKERS").ok().as_deref())?;
         let hw = sysctl_u32(c"hw.optional.arm.FEAT_SME2") == Some(1)
             && sysctl_u32(c"hw.optional.arm.SME_BI32I32") == Some(1)
             && sysctl_u32(c"hw.optional.arm.sme_max_svl_b") == Some(64);
-        if !hw {
-            return None;
-        }
-        Some(env_cap.unwrap_or(usize::MAX))
+        hw.then_some(cap)
     })
 }
 
@@ -338,7 +346,8 @@ pub fn try_fill_rows_128(
     if masks.len() < NUM_MASKS * row_words || counts.len() != num_rows * NUM_MASKS {
         return false;
     }
-    // Pre-pack masks in chunks of `CHUNK_WORDS` u64s so every SME2 strip stays in L1D.
+    // Pre-pack masks in `CHUNK_WORDS`-word chunks (eight 16-mask strips, 64 KiB each;
+    // each 64-mask BMOPA pass reads one source strip + four 16-mask strips = 320 KiB).
     let num_chunks = row_words.div_ceil(CHUNK_WORDS);
     let mut mask_chunks: Vec<(usize, Vec<Vector>, [u32; NUM_MASKS])> =
         Vec::with_capacity(num_chunks);
@@ -508,5 +517,17 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn worker_limit_parser_matches_sme2_contract() {
+        assert_eq!(parse_worker_limit(None), Some(usize::MAX));
+        assert_eq!(parse_worker_limit(Some("all")), Some(usize::MAX));
+        assert_eq!(parse_worker_limit(Some("0")), None);
+        assert_eq!(parse_worker_limit(Some("00")), None);
+        assert_eq!(parse_worker_limit(Some("1")), Some(1));
+        assert_eq!(parse_worker_limit(Some("2")), Some(2));
+        assert_eq!(parse_worker_limit(Some("bad")), Some(1));
+        assert_eq!(parse_worker_limit(Some("")), Some(1));
     }
 }

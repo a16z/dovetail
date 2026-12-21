@@ -125,12 +125,9 @@ impl Unreduced {
     #[cfg(any(test, feature = "prover"))]
     pub const ZERO: Self = Self([0; 2]);
     /// Construct from raw unreduced 128-bit polynomial limbs.
-    #[cfg(any(
-        test,
-        all(
-            feature = "prover",
-            any(target_arch = "x86_64", all(aarch64_neon_le, target_feature = "aes"))
-        )
+    #[cfg(all(
+        feature = "prover",
+        any(target_arch = "x86_64", all(aarch64_neon_le, target_feature = "aes"))
     ))]
     #[inline]
     pub(crate) const fn from_limbs(limbs: [u128; 2]) -> Self {

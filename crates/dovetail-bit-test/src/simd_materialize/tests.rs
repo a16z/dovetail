@@ -256,3 +256,69 @@ fn materialize_parallel_matches_portable_on_macro_tile_edges() {
         }
     }
 }
+
+#[cfg(target_arch = "x86_64")]
+#[test]
+fn materialize_override_controls_dispatch_and_portable_fallback() {
+    let tail = 128_usize;
+    let weights = [
+        E::new(F::from_u64(11), F::from_u64(13)),
+        E::new(F::from_u64(17), F::from_u64(19)),
+    ];
+    let bytes: Vec<u8> = (0..weights.len() * tail)
+        .map(|i| u8::from((i * 7 + 3) % 5 < 2))
+        .collect();
+    let bits = PackedBits::from_bytes(&bytes).unwrap();
+    let zero = [false, false];
+
+    match std::env::var("DOVETAIL_BIT_TEST_MATERIALIZE")
+        .ok()
+        .as_deref()
+    {
+        Some("portable") => {
+            assert!(
+                !materialize_selected(),
+                "forced portable should disable SIMD materialization"
+            );
+            assert!(
+                materialize(&bits, &weights, tail).is_none(),
+                "forced portable materialize must return None on a valid shape"
+            );
+            assert!(
+                materialize_parallel(&bits, &weights, &zero).is_none(),
+                "forced portable materialize_parallel must return None on a valid shape"
+            );
+            // Verify direct portable weighted bit sum on the same input.
+            let direct: Vec<E> = (0..tail)
+                .map(|i| {
+                    weights.iter().enumerate().fold(E::zero(), |sum, (j, &w)| {
+                        if bytes[j * tail + i] == 1 {
+                            sum + w
+                        } else {
+                            sum
+                        }
+                    })
+                })
+                .collect();
+            let got: Vec<E> = (0..tail)
+                .map(|i| {
+                    let mut acc = E::zero();
+                    for (j, &w) in weights.iter().enumerate() {
+                        if (bits.words()[j * (tail / 64) + i / 64] >> (i % 64)) & 1 == 1 {
+                            acc += w;
+                        }
+                    }
+                    acc
+                })
+                .collect();
+            assert_eq!(got, direct);
+        }
+        #[cfg(target_arch = "x86_64")]
+        Some("avx2") if std::is_x86_feature_detected!("avx2") => {
+            assert!(materialize_selected(), "forced avx2 should select SIMD");
+            assert!(materialize(&bits, &weights, tail).is_some());
+            assert!(materialize_parallel(&bits, &weights, &zero).is_some());
+        }
+        _ => {}
+    }
+}

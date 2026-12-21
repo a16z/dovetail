@@ -100,7 +100,7 @@ pub fn ntt(a: &mut [i32; RING_DEGREE]) {
 }
 
 /// The scalar forward transform: the reference for every other form, and
-/// the code of every build without NEON.
+/// the fallback when neither `AArch64` NEON nor x86-64 AVX2/AVX-512F is selected.
 #[cfg(any(test, not(all(target_arch = "aarch64", target_feature = "neon"))))]
 fn ntt_scalar(a: &mut [i32; RING_DEGREE]) {
     let mut k = 0usize;
@@ -146,7 +146,7 @@ pub fn invntt_tomont(a: &mut [i32; RING_DEGREE]) {
 }
 
 /// The scalar inverse transform: the reference for every other form, and
-/// the code of every build without NEON.
+/// the fallback when neither `AArch64` NEON nor x86-64 AVX2/AVX-512F is selected.
 #[cfg(any(test, not(all(target_arch = "aarch64", target_feature = "neon"))))]
 fn invntt_tomont_scalar(a: &mut [i32; RING_DEGREE]) {
     let mut k = RING_DEGREE;
@@ -193,8 +193,8 @@ pub(crate) fn add_products(
     add_products_scalar(sum, x, y);
 }
 
-/// The scalar sum of products: the reference for every other form, and the
-/// code of every build without NEON.
+/// The scalar sum of products: the reference for every other form, and
+/// the fallback when neither `AArch64` NEON nor x86-64 AVX2/AVX-512F is selected.
 #[cfg(any(test, not(all(target_arch = "aarch64", target_feature = "neon"))))]
 fn add_products_scalar(
     sum: &mut [i32; RING_DEGREE],
@@ -227,7 +227,8 @@ pub fn add_reversed_products(
 }
 
 /// The scalar sum of products with one factor reversed: the reference for
-/// every other form, and the code of every build without NEON.
+/// every other form, and the fallback when neither `AArch64` NEON nor x86-64
+/// AVX2/AVX-512F is selected.
 #[cfg(any(test, not(all(target_arch = "aarch64", target_feature = "neon"))))]
 fn add_reversed_products_scalar(
     sum: &mut [i32; RING_DEGREE],

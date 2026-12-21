@@ -410,7 +410,8 @@ fn check_grid_shape<const R: usize, const S: usize>(
 }
 
 /// AVX2 centered counts using a Harley-Seal carry-save adder (CSA) network over
-/// 8-word blocks, with nibble-LUT popcount and SAD widening for residual words.
+/// blocks of eight 256-bit vectors (32 `u64` words), with nibble-LUT popcount and
+/// SAD widening for residual words.
 /// # Safety
 /// The caller must establish AVX2 support. Shape and accumulator bounds are checked.
 #[allow(clippy::cast_possible_wrap)] // check_grid_shape bounds each negative count by i64::MAX.

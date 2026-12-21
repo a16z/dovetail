@@ -255,7 +255,7 @@ const TABLE_WORDS: usize = FIELD_WORDS + 1;
 /// Words in a weighted Skip product, multiplied by its group weight.
 const SKIP_SUM_WORDS: usize = TABLE_WORDS + FIELD_WORDS;
 
-/// A table row in the power basis, with words stored in separate position planes.
+/// A table row in standard GF(2^128) coordinates, with words stored in separate position planes.
 const ROW: usize = FIELD_WORDS * BITS;
 const FACTOR_TILE: usize = 64;
 const FACTOR_WORDS: usize = FIELD_WORDS * FACTOR_TILE;
@@ -281,9 +281,10 @@ impl Layer<'_> {
         self.blocks.len()
     }
 
-    /// The table the remaining rounds fold, a row per group: `T[j]`, the value at `s` of position
-    /// `j`'s embeddings, folded over the group's packs at `rhos`. A block's two groups are the
-    /// first of those rounds' pairs, so its round values are summed while the rows are at hand.
+    /// The table the remaining rounds fold, a row per group (4 groups per block for `SKIP = 3`):
+    /// `T[j]`, the value at `s` of position `j`'s embeddings, folded over the group's packs at
+    /// `rhos`. A block's four groups form two pairs for the first folding round, so its round
+    /// values are summed while the rows are at hand.
     ///
     /// Rows of pieces that hold no data are zero, and so is their product. Only those that
     /// [`Round::fold`] reads are written; the rows after them keep what an earlier layer left.
