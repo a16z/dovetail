@@ -1,6 +1,6 @@
 use super::super::{
     embed_portable, extend, mixed_slot, products_portable, skip_row_portable, SkipAcc, BLOCK_WORDS,
-    FIELD_WORDS, MIXED, MIXED_PADDED, PACKS,
+    FIELD_WORDS, GROUPS_PER_BLOCK, MIXED, MIXED_PADDED, PACKS, TOTAL_MIXED,
 };
 use super::{avx2, avx512, pclmul};
 use crate::primitives::test_rng::Rng;
@@ -197,9 +197,9 @@ unsafe fn wrong_products(a: &[u32; PACKS], b: &[u32; PACKS], c: &[u32; PACKS]) -
     out
 }
 
-/// The last slot the prover reads: the last output of a block position's second group.
-const LAST_READ: usize = mixed_slot(1, MIXED - 1);
-const _: () = assert!(LAST_READ < MIXED_PADDED - 1);
+/// The last slot the prover reads: the last output of a block position's last group.
+const LAST_READ: usize = mixed_slot(GROUPS_PER_BLOCK - 1, MIXED - 1);
+const _: () = assert!(LAST_READ == TOTAL_MIXED - 1 && LAST_READ < MIXED_PADDED - 1);
 
 /// Flip the top bit of the second word of `slot`, where [`SkipAcc::get`] reads it.
 fn flip(acc: &mut SkipAcc, slot: usize) {

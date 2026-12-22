@@ -4,8 +4,8 @@
 //! Reduction folds the high half with carry-less multiplies by `0x87` (`1 + x + x^2 + x^7`),
 //! two per element:
 //! - `AArch64`: 2-wide NEON `pmull` + 32 KiB L1-tiled `veor3q_u64` table folding.
-//! - `x86_64`: 4-wide AVX-512 `vpclmulqdq` + `vpternlogq`, 2-wide AVX2 `vpclmulqdq`,
-//!   1-wide PCLMUL `0x87`, and 16 KiB L1-tiled `Tables` folding (fits Zen 4's 32 KiB L1D).
+//! - `x86_64`: 4-wide AVX-512 `vpclmulqdq`, 2-wide AVX2 `vpclmulqdq`, 1-wide `pclmulqdq`, and
+//!   16 KiB L1-tiled `Tables` folding (fits Zen 4's 32 KiB L1D), with `vpternlogq` on AVX-512.
 
 #![allow(
     clippy::similar_names,

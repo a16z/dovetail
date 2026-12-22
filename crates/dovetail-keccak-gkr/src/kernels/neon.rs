@@ -445,7 +445,7 @@ pub(super) unsafe fn fold_group_neon(
     e: &[u32; GROUP],
     weights: &[[u64; GROUP]; FIELD_WORDS],
 ) -> [u128; FIELD_WORDS] {
-    // SAFETY: Caller verified AES/PMULL; `GROUP` (16) is a multiple of four, so all loads
+    // SAFETY: Caller verified AES/PMULL; `GROUP` (8) is a multiple of four, so all loads
     // stay within `e` and `weights`, and `uint64x2_t` and `u128` have identical layout.
     unsafe {
         let mut acc0 = vdupq_n_u64(0);
@@ -478,7 +478,7 @@ pub(super) unsafe fn fold_group_sha3(
     e: &[u32; GROUP],
     weights: &[[u64; GROUP]; FIELD_WORDS],
 ) -> [u128; FIELD_WORDS] {
-    // SAFETY: Caller verified AES/PMULL + SHA3; `GROUP` (16) is a multiple of four, so all
+    // SAFETY: Caller verified AES/PMULL + SHA3; `GROUP` (8) is a multiple of four, so all
     // loads stay within `e` and `weights`, and `uint64x2_t` and `u128` have identical layout.
     unsafe {
         let mut acc0 = vdupq_n_u64(0);

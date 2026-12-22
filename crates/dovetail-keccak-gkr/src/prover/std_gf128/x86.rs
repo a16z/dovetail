@@ -255,7 +255,7 @@ pub(super) unsafe fn chi_lane_dots(
     }
 }
 
-/// 4-wide AVX-512 ZMM `GF(2^128)` kernels (`vpclmulqdq` + `vpternlogq`, 1.5 `vpclmulqdq`/elem).
+/// 4-wide AVX-512 ZMM `GF(2^128)` kernels (1.5 `vpclmulqdq`/elem).
 mod avx512 {
     use super::*;
 

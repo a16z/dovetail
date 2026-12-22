@@ -696,7 +696,7 @@ mod tests {
     }
 
     #[test]
-    fn mixed_slots_cover_both_groups_once() {
+    fn mixed_slots_cover_every_group_once() {
         let slots: std::collections::BTreeSet<usize> = (0..GROUPS_PER_BLOCK)
             .flat_map(|h| (0..MIXED).map(move |i| mixed_slot(h, i)))
             .collect();
@@ -719,7 +719,7 @@ mod tests {
             let (mut xe, mut xp) = ([0u32; MIXED_PADDED], [0u32; MIXED_PADDED]);
             embed_extend(&words, &mut xe);
             extend(&embed_portable(&words), &mut xp);
-            assert_eq!(xe[..2 * MIXED], xp[..2 * MIXED]);
+            assert_eq!(xe[..TOTAL_MIXED], xp[..TOTAL_MIXED]);
             let (mut xb, mut xc) = ([0u32; MIXED_PADDED], [0u32; MIXED_PADDED]);
             extend(&b, &mut xb);
             extend(&c, &mut xc);
@@ -788,8 +788,8 @@ mod tests {
             let mut got_ext_neon = [u32::MAX; MIXED_PADDED];
             neon::embed_extend_neon(words, &mut got_ext_neon);
             assert_eq!(
-                got_ext_neon[..2 * MIXED],
-                expected_ext[..2 * MIXED],
+                got_ext_neon[..TOTAL_MIXED],
+                expected_ext[..TOTAL_MIXED],
                 "embed_extend_neon case {idx}"
             );
 
@@ -801,8 +801,8 @@ mod tests {
                 // SAFETY: `sha3` was verified above.
                 unsafe { neon::embed_extend_sha3(words, &mut got_ext_sha3) };
                 assert_eq!(
-                    got_ext_sha3[..2 * MIXED],
-                    expected_ext[..2 * MIXED],
+                    got_ext_sha3[..TOTAL_MIXED],
+                    expected_ext[..TOTAL_MIXED],
                     "embed_extend_sha3 case {idx}"
                 );
             }
