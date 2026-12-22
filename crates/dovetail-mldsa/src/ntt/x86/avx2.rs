@@ -1,6 +1,21 @@
+//! The AVX2 form of the transforms and of the sums of products.
+//!
+//! Layers of distance 8 and more pair whole vectors. The layers of distances
+//! 4, 2 and 1 run in registers on two vectors, a block of 16 coefficients:
+//! before each of them the low coefficients of its eight butterflies are
+//! brought into one vector and the high ones into another. Comments name the
+//! lanes by the positions of their coefficients in the block, with `|` between
+//! the 128-bit halves.
+
 #![allow(clippy::wildcard_imports, clippy::too_many_lines)]
+
 use super::*;
 
+/// The multipliers of the in-register layers of one block, one per lane, and
+/// their products by `q^-1 mod 2^32`. The low coefficients of the lanes are
+/// `[0..4 | 8..12]` at distance 4, `[0, 1, 4, 5 | 8, 9, 12, 13]` at distance 2
+/// and the even positions in order at distance 1. Lane `l` therefore belongs
+/// to butterfly group `l / 4`, `l / 2` and `l` of the block.
 #[derive(Clone, Copy)]
 struct NearBlock256 {
     z4: [i32; 8],
@@ -23,46 +38,15 @@ const fn build_fwd_near_256() -> [NearBlock256; 16] {
     }; 16];
     let mut b = 0;
     while b < 16 {
-        // len = 4: x = [0,1,2,3 | 8,9,10,11], y = [4,5,6,7 | 12,13,14,15]
-        // lanes 0..4 use ZETAS[32 + 2*b], lanes 4..8 use ZETAS[32 + 2*b + 1]
-        let z4_0 = ZETAS[32 + 2 * b];
-        let z4_1 = ZETAS[32 + 2 * b + 1];
-        let mut lane = 0;
-        while lane < 8 {
-            let z4 = if lane < 4 { z4_0 } else { z4_1 };
-            out[b].z4[lane] = z4;
-            out[b].z4q[lane] = z4.wrapping_mul(QINV);
-            lane += 1;
-        }
-        // len = 2 after unpacklo/hi_epi64 on (a4=[0..4, 8..12], b4=[4..8, 12..16]):
-        // x = [0,1, 4,5 | 8,9, 12,13], y = [2,3, 6,7 | 10,11, 14,15]
-        let z2s = [
-            ZETAS[64 + 4 * b],
-            ZETAS[64 + 4 * b],
-            ZETAS[64 + 4 * b + 1],
-            ZETAS[64 + 4 * b + 1],
-            ZETAS[64 + 4 * b + 2],
-            ZETAS[64 + 4 * b + 2],
-            ZETAS[64 + 4 * b + 3],
-            ZETAS[64 + 4 * b + 3],
-        ];
-        // len = 1 after unpacklo/hi_epi32 on (a2=[0,1,4,5|8,9,12,13], b2=[2,3,6,7|10,11,14,15]):
-        // x = [0, 2, 4, 6 | 8, 10, 12, 14], y = [1, 3, 5, 7 | 9, 11, 13, 15]
-        //Wait: unpacklo_epi32([0,1,4,5], [2,3,6,7]) = [0,2,1,3]! Check below!
-        // Instead we use permute/unpack exact lane order:
-        // On lane0: a2=[0,1,4,5], b2=[2,3,6,7].
-        // After unpacklo_epi64(a2, b2) = [0,1, 2,3] and unpackhi_epi64(a2, b2) = [4,5, 6,7]!
-        // That restores linear order v0=[0..4, 8..12]? No, [0,1,2,3 | 8,9,10,11] and [4,5,6,7 | 12,13,14,15]!
-        // Then unpacklo/hi_epi32 gives pairs:
-        //   p0 = unpacklo_epi32(u0, u1) = [0,4, 1,5 | 8,12, 9,13] -- no!
-        // Better: for len=1 on linear u0=[0,1,2,3 | 8,9,10,11] and u1=[4,5,6,7 | 12,13,14,15]:
-        //   even = [0,2,4,6 | 8,10,12,14] via _mm256_shuffle_ps / permute!
-        // Let's keep z1 in exact linear pair order [0,1,2,3, 4,5,6,7]:
         let mut l = 0;
         while l < 8 {
-            out[b].z2[l] = z2s[l];
-            out[b].z2q[l] = z2s[l].wrapping_mul(QINV);
+            let z4 = ZETAS[32 + 2 * b + l / 4];
+            let z2 = ZETAS[64 + 4 * b + l / 2];
             let z1 = ZETAS[128 + 8 * b + l];
+            out[b].z4[l] = z4;
+            out[b].z4q[l] = z4.wrapping_mul(QINV);
+            out[b].z2[l] = z2;
+            out[b].z2q[l] = z2.wrapping_mul(QINV);
             out[b].z1[l] = z1;
             out[b].z1q[l] = z1.wrapping_mul(QINV);
             l += 1;
@@ -226,7 +210,8 @@ pub(super) unsafe fn forward(a: &mut [i32; RING_DEGREE]) {
             );
             let a2 = _mm256_add_epi32(x2, t2); // [0,1, 4,5 | 8,9, 12,13]
             let b2 = _mm256_sub_epi32(x2, t2); // [2,3, 6,7 | 10,11, 14,15]
-                                               // Restore linear order into (u0=[0..8], u1=[8..16])
+
+            // Back to the order of the memory: v0 = [0..8], v1 = [8..16].
             let u_lo = _mm256_unpacklo_epi64(a2, b2); // [0,1,2,3 | 8,9,10,11]
             let u_hi = _mm256_unpackhi_epi64(a2, b2); // [4,5,6,7 | 12,13,14,15]
             let v0 = _mm256_permute2x128_si256::<0x20>(u_lo, u_hi);

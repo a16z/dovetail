@@ -213,9 +213,10 @@ mod x86 {
         accepted: &mut [i32; BLOCK_CANDIDATES],
         words: &[u64; RATE_WORDS],
     ) -> usize {
-        // SAFETY: `words` is a 168-byte little-endian `[u64; 21]` buffer; all
-        // unaligned loads read strictly inside `0..168`, and `vpcompressd` writes
-        // only `mask.count_ones()` elements with `count + ones <= 56`.
+        // SAFETY: `words` is a 168-byte little-endian `[u64; 21]` buffer, and all
+        // unaligned loads read inside `0..168`. `count` is at most the number of
+        // candidates of the earlier steps, and a step writes at most one element
+        // per candidate of its own, so every store ends by element 56.
         unsafe {
             let bytes = words.as_ptr().cast::<u8>();
             let dst = accepted.as_mut_ptr();
@@ -277,7 +278,7 @@ mod x86 {
     ) -> usize {
         // SAFETY: `words` is 168 bytes; loads read `0..168` (`24*c + 12 + 16 <= 148`
         // for `c < 6`, and `144..160` + `152..168` for `c == 6`). Stores write at most
-        // 8 elements at `count <= 8*c`, so `count + 8 <= 56`.
+        // 8 elements at `count <= 8*c`, so they end by element 56.
         unsafe {
             let bytes = words.as_ptr().cast::<u8>();
             let dst = accepted.as_mut_ptr();

@@ -1,15 +1,13 @@
 //! NEON form of the two transforms and of the sums of pointwise products,
 //! four coefficients per instruction.
 //!
-//! This is the only module of the crate that contains `unsafe` code, and it
-//! is compiled only for aarch64 builds with NEON enabled. Its four entry
-//! points are safe functions on whole polynomials, and each
-//! returns exactly what the scalar function of the parent module returns,
-//! bit for bit and not merely modulo `q`: every butterfly reads the values
-//! that the scalar loops give it, and the product below equals
-//! `montgomery_reduce` as an integer.
-//! The scalar functions remain the reference; the parent's tests compare
-//! the two on random and edge inputs.
+//! The module is compiled only for aarch64 builds with NEON enabled. Its four
+//! entry points are safe functions on whole polynomials, and each returns
+//! exactly what the scalar function of the parent module returns, bit for bit
+//! and not merely modulo `q`: every butterfly reads the values that the scalar
+//! loops give it, and the product below equals `montgomery_reduce` as an
+//! integer. The parent's tests compare both with the definitions of the
+//! transforms and of the product, and with each other.
 //!
 //! # The product
 //!
@@ -32,14 +30,13 @@
 //!
 //! # Layers
 //!
-//! Butterflies at distance 4 or more pair whole vectors and run here in
-//! NEON. Distances 2 and 1 pair coefficients inside one vector. In the
-//! forward transform they run as the same scalar loops as the reference. In
-//! the inverse transform they run in NEON on two vectors at a time: the
-//! coefficients of eight consecutive positions are regrouped so that the two
-//! sides of every butterfly meet in the same lane of two registers, with one
-//! twiddle per lane. A butterfly of these two layers stays inside its eight
-//! positions, so the values are those of the scalar loops.
+//! Butterflies at distance 4 or more pair whole vectors. Distances 2 and 1
+//! pair coefficients inside one vector, and both transforms run these layers
+//! on two vectors at a time: the coefficients of eight consecutive positions
+//! are regrouped so that the two sides of every butterfly meet in the same
+//! lane of two registers, with one multiplier per lane. A butterfly of these
+//! two layers stays inside its eight positions, so the values are those of the
+//! scalar loops.
 
 use core::arch::aarch64::{
     int32x4_t, vaddq_s32, vdupq_n_s32, vextq_s32, vhsubq_s32, vld1q_s32, vmulq_s32, vqdmulhq_s32,
@@ -82,31 +79,34 @@ impl Multiplier {
     }
 }
 
-/// Positions that one step of the inverse layers of distances 1 and 2 reads
-/// and writes: two vectors.
+/// Positions that one step of the layers of distances 1 and 2 reads and
+/// writes: two vectors.
 const NEAR: usize = 2 * LANES;
 
 const _: () = assert!(RING_DEGREE.is_multiple_of(NEAR));
 
-/// Multipliers of the inverse butterflies of distances 1 and 2 on the eight
-/// positions `8 m .. 8 m + 8`, each with its product by `q^-1 mod 2^32`.
+/// Multipliers of the butterflies of distances 1 and 2 on the eight
+/// positions `8 m .. 8 m + 8`, each with its product by `q^-1 mod 2^32`. The
+/// two transforms order the lanes differently: see the functions that build
+/// their tables.
 #[derive(Clone, Copy)]
 struct NearTwiddles {
-    /// Distance 1: lane `i` holds the multiplier of the pair of positions
-    /// `8 m + 2 i` and `8 m + 2 i + 1`.
+    /// Distance 1: one multiplier for each of the four pairs of positions.
     pairs: [i32; LANES],
     pairs_times_qinv: [i32; LANES],
-    /// Distance 2: lanes 0 and 2 hold the multiplier of the positions
-    /// `8 m .. 8 m + 4`, lanes 1 and 3 that of `8 m + 4 .. 8 m + 8`.
+    /// Distance 2: the multiplier of the positions `8 m .. 8 m + 4` and that of
+    /// `8 m + 4 .. 8 m + 8`, in two lanes each.
     blocks: [i32; LANES],
     blocks_times_qinv: [i32; LANES],
 }
 
-/// The multipliers of [`NearTwiddles`] for every `m`. The scalar inverse
-/// numbers the twiddles downwards from 255: the pair `b` of distance 1 reads
-/// twiddle `255 - b`, the block `b` of distance 2 reads twiddle `127 - b`,
-/// and each multiplies by the negated twiddle. Twiddles are centered, so the
-/// negation cannot overflow.
+/// The multipliers of the inverse transform for every `m`. Lane `i` of
+/// `pairs` belongs to the positions `8 m + 2 i` and `8 m + 2 i + 1`, lanes 0
+/// and 2 of `blocks` to the first four positions and lanes 1 and 3 to the last
+/// four. The scalar inverse numbers the twiddles downwards from 255: the pair
+/// `b` of distance 1 reads twiddle `255 - b`, the block `b` of distance 2 reads
+/// twiddle `127 - b`, and each multiplies by the negated twiddle. Twiddles are
+/// centered, so the negation cannot overflow.
 const fn near_twiddles() -> [NearTwiddles; RING_DEGREE / NEAR] {
     let zero = [0_i32; LANES];
     let mut table = [NearTwiddles {
@@ -134,8 +134,7 @@ const fn near_twiddles() -> [NearTwiddles; RING_DEGREE / NEAR] {
 
 static NEAR_TWIDDLES: [NearTwiddles; RING_DEGREE / NEAR] = near_twiddles();
 
-/// Multipliers of the forward butterflies of distances 2 and 1 on eight
-/// consecutive positions `8 m .. 8 m + 8`.
+/// The multipliers of the forward transform for every `m`.
 const fn fwd_near_twiddles() -> [NearTwiddles; RING_DEGREE / NEAR] {
     let zero = [0_i32; LANES];
     let mut table = [NearTwiddles {
@@ -146,7 +145,7 @@ const fn fwd_near_twiddles() -> [NearTwiddles; RING_DEGREE / NEAR] {
     }; RING_DEGREE / NEAR];
     let mut m = 0;
     while m < RING_DEGREE / NEAR {
-        // Distance 2: lanes 0..2 hold block `2m`, lanes 2..4 hold block `2m + 1`.
+        // Distance 2: lanes 0 and 1 hold block `2m`, lanes 2 and 3 hold block `2m + 1`.
         let b0 = Multiplier::new(ZETAS[64 + 2 * m]);
         let b1 = Multiplier::new(ZETAS[64 + 2 * m + 1]);
         table[m].blocks = [b0.value, b0.value, b1.value, b1.value];
