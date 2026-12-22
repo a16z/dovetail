@@ -8,14 +8,13 @@
 )]
 use core::arch::x86_64::{
     __m128i, __m256i, __m512i, _mm256_bslli_epi128, _mm256_bsrli_epi128, _mm256_clmulepi64_epi128,
-    _mm256_extracti128_si256, _mm256_loadu_si256, _mm256_set1_epi64x, _mm256_set_m128i,
-    _mm256_setzero_si256, _mm256_storeu_si256, _mm256_xor_si256, _mm512_bslli_epi128,
-    _mm512_bsrli_epi128, _mm512_castsi256_si512, _mm512_castsi512_si256, _mm512_clmulepi64_epi128,
-    _mm512_extracti64x4_epi64, _mm512_permutex2var_epi64, _mm512_permutexvar_epi64,
-    _mm512_set1_epi64, _mm512_setr_epi64, _mm512_setzero_si512, _mm512_xor_si512, _mm_bslli_si128,
-    _mm_bsrli_si128, _mm_clmulepi64_si128, _mm_loadu_si128, _mm_set1_epi64x, _mm_set_epi64x,
-    _mm_setzero_si128, _mm_storeu_si128, _mm_ternarylogic_epi64, _mm_unpackhi_epi64,
-    _mm_unpacklo_epi64, _mm_xor_si128,
+    _mm256_extracti128_si256, _mm256_set1_epi64x, _mm256_set_m128i, _mm256_setzero_si256,
+    _mm256_xor_si256, _mm512_castsi512_si256, _mm512_clmulepi64_epi128, _mm512_extracti64x4_epi64,
+    _mm512_loadu_si512, _mm512_set1_epi64, _mm512_setzero_si512, _mm512_storeu_si512,
+    _mm512_ternarylogic_epi64, _mm512_unpackhi_epi64, _mm512_unpacklo_epi64, _mm512_xor_si512,
+    _mm_bslli_si128, _mm_bsrli_si128, _mm_clmulepi64_si128, _mm_loadu_si128, _mm_set1_epi64x,
+    _mm_set_epi64x, _mm_setzero_si128, _mm_storeu_si128, _mm_ternarylogic_epi64,
+    _mm_unpackhi_epi64, _mm_unpacklo_epi64, _mm_xor_si128,
 };
 
 use crate::kernels::{GROUP, GROUPS_PER_BLOCK};
@@ -255,99 +254,149 @@ pub(super) unsafe fn chi_lane_dots(
     }
 }
 
-/// 4-wide AVX-512 ZMM `GF(2^128)` kernels (1.5 `vpclmulqdq`/elem).
+/// 8-wide AVX-512 `GF(2^128)` kernels, with a register for the low words of eight elements and
+/// one for their high words. Karatsuba multiplies three pairs of words per product and the
+/// reduction two, so eight reduced products take ten `vpclmulqdq`.
 mod avx512 {
     use super::*;
 
-    /// # Safety
-    /// The CPU must support AVX-512F, AVX-512BW, AVX-512VL and VPCLMULQDQ. Both planes must
-    /// hold `j + 4` words.
-    #[inline]
-    #[target_feature(enable = "avx512f,avx512bw,avx512vl,vpclmulqdq")]
-    unsafe fn load4(slices: (&[u64], &[u64]), j: usize, idx: __m512i) -> __m512i {
-        // SAFETY: the caller bounds `j + 4` by both planes; the loads are unaligned.
-        unsafe {
-            let lo = _mm512_castsi256_si512(_mm256_loadu_si256(slices.0.as_ptr().add(j).cast()));
-            let hi = _mm512_castsi256_si512(_mm256_loadu_si256(slices.1.as_ptr().add(j).cast()));
-            _mm512_permutex2var_epi64(lo, idx, hi)
-        }
-    }
+    /// Eight elements, by word.
+    type Elements = [__m512i; 2];
+
+    /// Products of eight pairs of elements, unreduced: those of the even positions, then those of
+    /// the odd ones. Each is `[a0 * b0, (a0 + a1) * (b0 + b1), a1 * b1]`, 128 bits a lane.
+    type Products = [[__m512i; 3]; 2];
 
     /// # Safety
     /// The CPU must support AVX-512F, AVX-512BW, AVX-512VL and VPCLMULQDQ. Both planes must
-    /// hold `j + 4` words.
+    /// hold `j + 8` words.
     #[inline]
     #[target_feature(enable = "avx512f,avx512bw,avx512vl,vpclmulqdq")]
-    unsafe fn store4(dst: (&mut [u64], &mut [u64]), j: usize, v: __m512i, deinterleave: __m512i) {
-        // SAFETY: the caller bounds `j + 4` by both planes; the stores are unaligned.
+    unsafe fn load8(slices: (&[u64], &[u64]), j: usize) -> Elements {
+        // SAFETY: the caller bounds `j + 8` by both planes; the loads are unaligned.
         unsafe {
-            let split = _mm512_permutexvar_epi64(deinterleave, v);
-            _mm256_storeu_si256(
-                dst.0.as_mut_ptr().add(j).cast(),
-                _mm512_castsi512_si256(split),
-            );
-            _mm256_storeu_si256(
-                dst.1.as_mut_ptr().add(j).cast(),
-                _mm512_extracti64x4_epi64::<1>(split),
-            );
+            [
+                _mm512_loadu_si512(slices.0.as_ptr().add(j).cast()),
+                _mm512_loadu_si512(slices.1.as_ptr().add(j).cast()),
+            ]
         }
     }
 
-    /// # Safety
-    /// The CPU must support AVX-512F, AVX-512BW, AVX-512VL and VPCLMULQDQ.
     #[inline]
     #[target_feature(enable = "avx512f,avx512bw,avx512vl,vpclmulqdq")]
-    unsafe fn mul4_wide(a: __m512i, b: __m512i) -> (__m512i, __m512i) {
-        let p00 = _mm512_clmulepi64_epi128::<0x00>(a, b);
-        let p11 = _mm512_clmulepi64_epi128::<0x11>(a, b);
-        let p01 = _mm512_clmulepi64_epi128::<0x01>(a, b);
-        let p10 = _mm512_clmulepi64_epi128::<0x10>(a, b);
-        let mid = _mm512_xor_si512(p01, p10);
-        let lo = _mm512_xor_si512(p00, _mm512_bslli_epi128::<8>(mid));
-        let hi = _mm512_xor_si512(p11, _mm512_bsrli_epi128::<8>(mid));
-        (lo, hi)
+    fn splat(a: F) -> Elements {
+        [
+            _mm512_set1_epi64(a.c0.cast_signed()),
+            _mm512_set1_epi64(a.c1.cast_signed()),
+        ]
     }
 
-    /// # Safety
-    /// The CPU must support AVX-512F, AVX-512BW, AVX-512VL and VPCLMULQDQ.
     #[inline]
     #[target_feature(enable = "avx512f,avx512bw,avx512vl,vpclmulqdq")]
-    unsafe fn reduce4(lo: __m512i, hi: __m512i, poly: __m512i) -> __m512i {
-        let t1 = _mm512_clmulepi64_epi128::<0x11>(hi, poly);
-        let lo_p = _mm512_xor_si512(lo, _mm512_bslli_epi128::<8>(t1));
-        let h0_p = _mm512_xor_si512(hi, _mm512_bsrli_epi128::<8>(t1));
-        let t0 = _mm512_clmulepi64_epi128::<0x00>(h0_p, poly);
-        _mm512_xor_si512(lo_p, t0)
+    fn xor(a: Elements, b: Elements) -> Elements {
+        [_mm512_xor_si512(a[0], b[0]), _mm512_xor_si512(a[1], b[1])]
     }
 
-    /// # Safety
-    /// The CPU must support AVX-512F, AVX-512BW, AVX-512VL and VPCLMULQDQ.
     #[inline]
     #[target_feature(enable = "avx512f,avx512bw,avx512vl,vpclmulqdq")]
-    unsafe fn mul4(a: __m512i, b: __m512i, poly: __m512i) -> __m512i {
-        let (lo, hi) = mul4_wide(a, b);
-        reduce4(lo, hi, poly)
+    fn xor3(a: __m512i, b: __m512i, c: __m512i) -> __m512i {
+        _mm512_ternarylogic_epi64::<0x96>(a, b, c)
     }
 
-    /// # Safety
-    /// The CPU must support AVX-512F, AVX-512BW, AVX-512VL and VPCLMULQDQ.
     #[inline]
     #[target_feature(enable = "avx512f,avx512bw,avx512vl,vpclmulqdq")]
-    unsafe fn hxor_zmm(v: __m512i) -> u128 {
-        let lo256 = _mm512_castsi512_si256(v);
-        let hi256 = _mm512_extracti64x4_epi64::<1>(v);
-        let x256 = _mm256_xor_si256(lo256, hi256);
-        let x128 = _mm_xor_si128(
-            _mm256_extracti128_si256::<0>(x256),
-            _mm256_extracti128_si256::<1>(x256),
+    fn mul_wide(a: Elements, b: Elements) -> Products {
+        let sa = _mm512_xor_si512(a[0], a[1]);
+        let sb = _mm512_xor_si512(b[0], b[1]);
+        [
+            [
+                _mm512_clmulepi64_epi128::<0x00>(a[0], b[0]),
+                _mm512_clmulepi64_epi128::<0x00>(sa, sb),
+                _mm512_clmulepi64_epi128::<0x00>(a[1], b[1]),
+            ],
+            [
+                _mm512_clmulepi64_epi128::<0x11>(a[0], b[0]),
+                _mm512_clmulepi64_epi128::<0x11>(sa, sb),
+                _mm512_clmulepi64_epi128::<0x11>(a[1], b[1]),
+            ],
+        ]
+    }
+
+    /// The products of eight words and `poly`, by word.
+    #[inline]
+    #[target_feature(enable = "avx512f,avx512bw,avx512vl,vpclmulqdq")]
+    fn mul_poly(a: __m512i, poly: __m512i) -> Elements {
+        let even = _mm512_clmulepi64_epi128::<0x00>(a, poly);
+        let odd = _mm512_clmulepi64_epi128::<0x11>(a, poly);
+        [
+            _mm512_unpacklo_epi64(even, odd),
+            _mm512_unpackhi_epi64(even, odd),
+        ]
+    }
+
+    #[inline]
+    #[target_feature(enable = "avx512f,avx512bw,avx512vl,vpclmulqdq")]
+    fn mul(a: Elements, b: Elements, poly: __m512i) -> Elements {
+        let [even, odd] = mul_wide(a, b);
+        // The partial products that start at word 1.
+        let even_mid = xor3(even[1], even[0], even[2]);
+        let odd_mid = xor3(odd[1], odd[0], odd[2]);
+        let words = [
+            _mm512_unpacklo_epi64(even[0], odd[0]),
+            _mm512_xor_si512(
+                _mm512_unpackhi_epi64(even[0], odd[0]),
+                _mm512_unpacklo_epi64(even_mid, odd_mid),
+            ),
+            _mm512_xor_si512(
+                _mm512_unpacklo_epi64(even[2], odd[2]),
+                _mm512_unpackhi_epi64(even_mid, odd_mid),
+            ),
+            _mm512_unpackhi_epi64(even[2], odd[2]),
+        ];
+        // Word 3 folds into words 1 and 2, then word 2 into words 0 and 1.
+        let top = mul_poly(words[3], poly);
+        let next = mul_poly(_mm512_xor_si512(words[2], top[1]), poly);
+        [
+            _mm512_xor_si512(words[0], next[0]),
+            xor3(words[1], top[0], next[1]),
+        ]
+    }
+
+    /// Add eight products to a running sum of the three partial products.
+    #[inline]
+    #[target_feature(enable = "avx512f,avx512bw,avx512vl,vpclmulqdq")]
+    fn add_products(acc: &mut [__m512i; 3], a: Elements, b: Elements) {
+        let [even, odd] = mul_wide(a, b);
+        for (acc, (even, odd)) in acc.iter_mut().zip(even.into_iter().zip(odd)) {
+            *acc = xor3(*acc, even, odd);
+        }
+    }
+
+    /// The XOR of the four 128-bit lanes.
+    #[inline]
+    #[target_feature(enable = "avx512f,avx512bw,avx512vl,vpclmulqdq")]
+    fn xor_lanes(v: __m512i) -> u128 {
+        let half = _mm256_xor_si256(_mm512_castsi512_si256(v), _mm512_extracti64x4_epi64::<1>(v));
+        let lane = _mm_xor_si128(
+            _mm256_extracti128_si256::<0>(half),
+            _mm256_extracti128_si256::<1>(half),
         );
         // SAFETY: `__m128i` and `u128` have identical 16-byte layout on LE x86_64.
-        unsafe { core::mem::transmute::<__m128i, u128>(x128) }
+        unsafe { core::mem::transmute::<__m128i, u128>(lane) }
+    }
+
+    /// The sum that [`add_products`] accumulated.
+    #[inline]
+    #[target_feature(enable = "avx512f,avx512bw,avx512vl,vpclmulqdq")]
+    fn finish(acc: [__m512i; 3]) -> Unreduced {
+        let [lo, cross, hi] = acc.map(|acc| xor_lanes(acc));
+        let mid = cross ^ lo ^ hi;
+        Unreduced::from_limbs([lo ^ mid << 64, hi ^ mid >> 64])
     }
 
     /// # Safety
-    /// The CPU must support AVX-512F, AVX-512BW, AVX-512VL and VPCLMULQDQ. `len` must be at most the
-    /// length of each of the six planes. No pointer needs more than `u64` alignment.
+    /// The CPU must support AVX-512F, AVX-512BW, AVX-512VL and VPCLMULQDQ. `len` must be at most
+    /// the length of each of the six planes. No pointer needs more than `u64` alignment.
     #[target_feature(enable = "avx512f,avx512bw,avx512vl,vpclmulqdq")]
     pub(super) unsafe fn fold_row_planes(
         dst: (&mut [u64], &mut [u64]),
@@ -356,28 +405,16 @@ mod avx512 {
         rho: F,
         len: usize,
     ) {
-        let interleave = _mm512_setr_epi64(0, 8, 1, 9, 2, 10, 3, 11);
-        let deinterleave = _mm512_setr_epi64(0, 2, 4, 6, 1, 3, 5, 7);
-        let ch = _mm512_setr_epi64(
-            rho.c0.cast_signed(),
-            rho.c1.cast_signed(),
-            rho.c0.cast_signed(),
-            rho.c1.cast_signed(),
-            rho.c0.cast_signed(),
-            rho.c1.cast_signed(),
-            rho.c0.cast_signed(),
-            rho.c1.cast_signed(),
-        );
+        let challenge = splat(rho);
         let poly = _mm512_set1_epi64(GF128_POLY);
-        let main = len & !3;
-        // SAFETY: `j + 4 <= main <= len`, and the caller bounds `len` by every plane.
+        let main = len & !7;
+        // SAFETY: `j + 8 <= main <= len`, and the caller bounds `len` by every plane.
         unsafe {
-            for j in (0..main).step_by(4) {
-                let l = load4(lo, j, interleave);
-                let h = load4(hi, j, interleave);
-                let delta = _mm512_xor_si512(l, h);
-                let folded = mul4(delta, ch, poly);
-                store4((dst.0, dst.1), j, _mm512_xor_si512(l, folded), deinterleave);
+            for j in (0..main).step_by(8) {
+                let l = load8(lo, j);
+                let folded = xor(l, mul(xor(l, load8(hi, j)), challenge, poly));
+                _mm512_storeu_si512(dst.0.as_mut_ptr().add(j).cast(), folded[0]);
+                _mm512_storeu_si512(dst.1.as_mut_ptr().add(j).cast(), folded[1]);
             }
         }
         if main < len {
@@ -392,8 +429,9 @@ mod avx512 {
     }
 
     /// # Safety
-    /// The CPU must support AVX-512F, AVX-512BW, AVX-512VL and VPCLMULQDQ. `width` must be at most the
-    /// length of each of the twelve planes. No pointer needs more than `u64` alignment.
+    /// The CPU must support AVX-512F, AVX-512BW, AVX-512VL and VPCLMULQDQ. `width` must be at
+    /// most the length of each of the twelve planes. No pointer needs more than `u64`
+    /// alignment.
     #[allow(clippy::too_many_arguments)]
     #[target_feature(enable = "avx512f,avx512bw,avx512vl,vpclmulqdq")]
     pub(super) unsafe fn chi_lane_dots(
@@ -410,54 +448,34 @@ mod avx512 {
         width: usize,
         direct: bool,
     ) {
-        let interleave = _mm512_setr_epi64(0, 8, 1, 9, 2, 10, 3, 11);
-        let kap = _mm512_setr_epi64(
-            kappa.c0.cast_signed(),
-            kappa.c1.cast_signed(),
-            kappa.c0.cast_signed(),
-            kappa.c1.cast_signed(),
-            kappa.c0.cast_signed(),
-            kappa.c1.cast_signed(),
-            kappa.c0.cast_signed(),
-            kappa.c1.cast_signed(),
-        );
+        let kap = splat(kappa);
         let poly = _mm512_set1_epi64(GF128_POLY);
-        let (mut z_lo, mut z_hi) = (_mm512_setzero_si512(), _mm512_setzero_si512());
-        let (mut i_lo, mut i_hi) = (_mm512_setzero_si512(), _mm512_setzero_si512());
-        let (mut e_lo, mut e_hi) = (_mm512_setzero_si512(), _mm512_setzero_si512());
-        let main = width & !3;
-        // SAFETY: `j + 4 <= main <= width`, and the caller bounds `width` by every plane.
+        let (mut z_acc, mut i_acc, mut e_acc) = (
+            [_mm512_setzero_si512(); 3],
+            [_mm512_setzero_si512(); 3],
+            [_mm512_setzero_si512(); 3],
+        );
+        let main = width & !7;
+        // SAFETY: `j + 8 <= main <= width`, and the caller bounds `width` by every plane.
         unsafe {
-            for j in (0..main).step_by(4) {
-                let w = load4(weights, j, interleave);
-                let c = load4(constant, j, interleave);
-                let t0a = load4(a0, j, interleave);
-                let t1a = load4(a1, j, interleave);
-                let t0b = load4(b0, j, interleave);
-                let t1b = load4(b1, j, interleave);
-
-                let q0 = _mm512_xor_si512(mul4(w, _mm512_xor_si512(t0a, kap), poly), c);
-                let (pz_lo, pz_hi) = mul4_wide(q0, t0b);
-                z_lo = _mm512_xor_si512(z_lo, pz_lo);
-                z_hi = _mm512_xor_si512(z_hi, pz_hi);
-
-                let qi = mul4(w, _mm512_xor_si512(t0a, t1a), poly);
-                let (pi_lo, pi_hi) = mul4_wide(qi, _mm512_xor_si512(t0b, t1b));
-                i_lo = _mm512_xor_si512(i_lo, pi_lo);
-                i_hi = _mm512_xor_si512(i_hi, pi_hi);
-
+            for j in (0..main).step_by(8) {
+                let w = load8(weights, j);
+                let c = load8(constant, j);
+                let t0a = load8(a0, j);
+                let t1a = load8(a1, j);
+                let t0b = load8(b0, j);
+                let t1b = load8(b1, j);
+                add_products(&mut z_acc, xor(mul(xor(t0a, kap), w, poly), c), t0b);
+                add_products(&mut i_acc, mul(xor(t0a, t1a), w, poly), xor(t0b, t1b));
                 if direct {
-                    let q1 = _mm512_xor_si512(mul4(w, _mm512_xor_si512(t1a, kap), poly), c);
-                    let (pe_lo, pe_hi) = mul4_wide(q1, t1b);
-                    e_lo = _mm512_xor_si512(e_lo, pe_lo);
-                    e_hi = _mm512_xor_si512(e_hi, pe_hi);
+                    add_products(&mut e_acc, xor(mul(xor(t1a, kap), w, poly), c), t1b);
                 }
             }
         }
-        *zero ^= Unreduced::from_limbs([hxor_zmm(z_lo), hxor_zmm(z_hi)]);
-        *infinity ^= Unreduced::from_limbs([hxor_zmm(i_lo), hxor_zmm(i_hi)]);
+        *zero ^= finish(z_acc);
+        *infinity ^= finish(i_acc);
         if direct {
-            *endpoint ^= Unreduced::from_limbs([hxor_zmm(e_lo), hxor_zmm(e_hi)]);
+            *endpoint ^= finish(e_acc);
         }
         if main < width {
             chi_lane_dots_portable(
