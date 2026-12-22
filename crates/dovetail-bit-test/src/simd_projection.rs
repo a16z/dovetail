@@ -442,106 +442,49 @@ unsafe fn centered_grid_avx2<const R: usize, const S: usize>(
     active: &[&[u64]; R],
     negative: &[&[u64]; R],
 ) -> [[i64; S]; R] {
+    use crate::avx2_popcount::{sum_lanes, CarrySaveCount, NibbleCount};
     use std::arch::x86_64::{
-        __m256i, _mm256_add_epi64, _mm256_add_epi8, _mm256_and_si256, _mm256_loadu_si256,
-        _mm256_or_si256, _mm256_sad_epu8, _mm256_set1_epi8, _mm256_setr_epi8, _mm256_setzero_si256,
-        _mm256_shuffle_epi8, _mm256_slli_epi64, _mm256_srli_epi16, _mm256_storeu_si256,
+        __m256i, _mm256_add_epi64, _mm256_and_si256, _mm256_loadu_si256, _mm256_setzero_si256,
         _mm256_xor_si256,
     };
-
-    #[inline]
-    #[target_feature(enable = "avx2")]
-    unsafe fn csa(a: __m256i, b: __m256i, c: __m256i) -> (__m256i, __m256i) {
-        let u = _mm256_xor_si256(a, b);
-        let l = _mm256_xor_si256(u, c);
-        let h = _mm256_or_si256(_mm256_and_si256(a, b), _mm256_and_si256(u, c));
-        (h, l)
-    }
-
-    #[inline]
-    #[target_feature(enable = "avx2")]
-    unsafe fn popcnt_256(v: __m256i, table: __m256i, nibble: __m256i, zero: __m256i) -> __m256i {
-        let lo = _mm256_and_si256(v, nibble);
-        let hi = _mm256_and_si256(_mm256_srli_epi16::<4>(v), nibble);
-        let pop = _mm256_add_epi8(
-            _mm256_shuffle_epi8(table, lo),
-            _mm256_shuffle_epi8(table, hi),
-        );
-        _mm256_sad_epu8(pop, zero)
-    }
 
     // SAFETY: the target_feature contract requires AVX2. check_grid_shape checks equal
     // lengths and i64 capacity. Each unaligned load takes four whole words.
     unsafe {
-        let table = _mm256_setr_epi8(
-            0, 1, 1, 2, 1, 2, 2, 3, 1, 2, 2, 3, 2, 3, 3, 4, 0, 1, 1, 2, 1, 2, 2, 3, 1, 2, 2, 3, 2,
-            3, 3, 4,
-        );
-        let nibble = _mm256_set1_epi8(15);
+        let count = NibbleCount::new();
         let zero = _mm256_setzero_si256();
         let len = sources[0].len();
-
-        // Harley-Seal CSA popcount processes 8 AVX2 vectors (32 u64 words) per vpshufb/vpsadbw.
-        let mut counts = [[0i64; S]; R];
-        let mut totals = [[zero; S]; R];
-        let mut ones = [[zero; S]; R];
-        let mut twos = [[zero; S]; R];
-        let mut fours = [[zero; S]; R];
+        let mut blocks = [[CarrySaveCount::new(); S]; R];
 
         let mut word = 0;
         while word + 32 <= len {
-            let mut x_blk = [[zero; S]; 8];
-            for (k, slot) in x_blk.iter_mut().enumerate() {
-                let off = word + 4 * k;
-                for s in 0..S {
-                    slot[s] = _mm256_loadu_si256(sources[s].as_ptr().add(off).cast());
-                }
-            }
+            let x: [[__m256i; S]; 8] = std::array::from_fn(|k| {
+                std::array::from_fn(|s| {
+                    _mm256_loadu_si256(sources[s].as_ptr().add(word + 4 * k).cast())
+                })
+            });
             for r in 0..R {
-                let mut a_blk = [zero; 8];
-                let mut n_blk = [zero; 8];
+                let mut a = [zero; 8];
+                let mut n = [zero; 8];
                 for k in 0..8 {
                     let off = word + 4 * k;
-                    a_blk[k] = _mm256_loadu_si256(active[r].as_ptr().add(off).cast());
-                    n_blk[k] = _mm256_loadu_si256(negative[r].as_ptr().add(off).cast());
+                    a[k] = _mm256_loadu_si256(active[r].as_ptr().add(off).cast());
+                    n[k] = _mm256_loadu_si256(negative[r].as_ptr().add(off).cast());
                 }
                 for s in 0..S {
-                    let b = |k: usize| {
-                        _mm256_xor_si256(_mm256_and_si256(x_blk[k][s], a_blk[k]), n_blk[k])
-                    };
-                    let (t0, l) = csa(ones[r][s], b(0), b(1));
-                    ones[r][s] = l;
-                    let (t1, l) = csa(ones[r][s], b(2), b(3));
-                    ones[r][s] = l;
-                    let (f0, nt) = csa(twos[r][s], t0, t1);
-                    twos[r][s] = nt;
-                    let (t2, l) = csa(ones[r][s], b(4), b(5));
-                    ones[r][s] = l;
-                    let (t3, l) = csa(ones[r][s], b(6), b(7));
-                    ones[r][s] = l;
-                    let (f1, nt) = csa(twos[r][s], t2, t3);
-                    twos[r][s] = nt;
-                    let (eights, nf) = csa(fours[r][s], f0, f1);
-                    fours[r][s] = nf;
-                    totals[r][s] =
-                        _mm256_add_epi64(totals[r][s], popcnt_256(eights, table, nibble, zero));
+                    blocks[r][s].add_eight(
+                        |k| _mm256_xor_si256(_mm256_and_si256(x[k][s], a[k]), n[k]),
+                        count,
+                    );
                 }
             }
             word += 32;
         }
 
+        let mut totals = [[zero; S]; R];
         for r in 0..R {
             for s in 0..S {
-                let mut sum = _mm256_slli_epi64::<3>(totals[r][s]);
-                sum = _mm256_add_epi64(
-                    sum,
-                    _mm256_slli_epi64::<2>(popcnt_256(fours[r][s], table, nibble, zero)),
-                );
-                sum = _mm256_add_epi64(
-                    sum,
-                    _mm256_slli_epi64::<1>(popcnt_256(twos[r][s], table, nibble, zero)),
-                );
-                totals[r][s] = _mm256_add_epi64(sum, popcnt_256(ones[r][s], table, nibble, zero));
+                totals[r][s] = blocks[r][s].lanes(count);
             }
         }
 
@@ -553,18 +496,16 @@ unsafe fn centered_grid_avx2<const R: usize, const S: usize>(
                 let n = _mm256_loadu_si256(negative[r].as_ptr().add(word).cast());
                 for s in 0..S {
                     let bits = _mm256_xor_si256(_mm256_and_si256(x[s], a), n);
-                    totals[r][s] =
-                        _mm256_add_epi64(totals[r][s], popcnt_256(bits, table, nibble, zero));
+                    totals[r][s] = _mm256_add_epi64(totals[r][s], count.lanes(bits));
                 }
             }
             word += 4;
         }
 
+        let mut counts = [[0i64; S]; R];
         for r in 0..R {
             for s in 0..S {
-                let mut lanes = [0u64; 4];
-                _mm256_storeu_si256(lanes.as_mut_ptr().cast(), totals[r][s]);
-                counts[r][s] = lanes.into_iter().sum::<u64>() as i64;
+                counts[r][s] = sum_lanes(totals[r][s]) as i64;
                 for i in word..len {
                     counts[r][s] +=
                         i64::from(((sources[s][i] & active[r][i]) ^ negative[r][i]).count_ones());

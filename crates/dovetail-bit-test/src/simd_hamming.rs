@@ -387,198 +387,74 @@ unsafe fn accumulate_tile_pairs_avx512(
     }
 }
 
-#[cfg(target_arch = "x86_64")]
-#[inline]
-#[target_feature(enable = "avx2")]
-fn csa_avx2(
-    a: std::arch::x86_64::__m256i,
-    b: std::arch::x86_64::__m256i,
-    c: std::arch::x86_64::__m256i,
-) -> (std::arch::x86_64::__m256i, std::arch::x86_64::__m256i) {
-    use std::arch::x86_64::{_mm256_and_si256, _mm256_or_si256, _mm256_xor_si256};
-    let u = _mm256_xor_si256(a, b);
-    let h = _mm256_or_si256(_mm256_and_si256(a, b), _mm256_and_si256(u, c));
-    let l = _mm256_xor_si256(u, c);
-    (h, l)
-}
-
-#[cfg(target_arch = "x86_64")]
-#[inline]
-#[target_feature(enable = "avx2")]
-fn popcnt_vec_avx2(
-    v: std::arch::x86_64::__m256i,
-    lut: std::arch::x86_64::__m256i,
-    mask: std::arch::x86_64::__m256i,
-    zero: std::arch::x86_64::__m256i,
-) -> std::arch::x86_64::__m256i {
-    use std::arch::x86_64::{
-        _mm256_add_epi8, _mm256_and_si256, _mm256_sad_epu8, _mm256_shuffle_epi8, _mm256_srli_epi16,
-    };
-    let lo = _mm256_shuffle_epi8(lut, _mm256_and_si256(v, mask));
-    let hi = _mm256_shuffle_epi8(lut, _mm256_and_si256(_mm256_srli_epi16(v, 4), mask));
-    _mm256_sad_epu8(_mm256_add_epi8(lo, hi), zero)
-}
-
-#[cfg(target_arch = "x86_64")]
-#[inline]
-#[target_feature(enable = "avx2")]
-fn hsum_epi64_avx2(v: std::arch::x86_64::__m256i) -> u64 {
-    use std::arch::x86_64::{
-        _mm256_castsi256_si128, _mm256_extracti128_si256, _mm_add_epi64, _mm_cvtsi128_si64,
-        _mm_unpackhi_epi64,
-    };
-    let lo = _mm256_castsi256_si128(v);
-    let hi = _mm256_extracti128_si256::<1>(v);
-    let s = _mm_add_epi64(lo, hi);
-    let top = _mm_unpackhi_epi64(s, s);
-    _mm_cvtsi128_si64(_mm_add_epi64(s, top)).cast_unsigned()
-}
-
-/// AVX2 Harley-Seal CSA copy + popcount (16 `u64` words per step).
+/// AVX2 copy and popcount, eight vectors per carry-save step.
 #[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "avx2")]
 unsafe fn copy_and_popcount_avx2(src: &[u64], dst: &mut [u64]) -> u64 {
-    use std::arch::x86_64::{
-        _mm256_add_epi64, _mm256_loadu_si256, _mm256_set1_epi8, _mm256_setr_epi8,
-        _mm256_setzero_si256, _mm256_slli_epi64, _mm256_storeu_si256,
-    };
-    let lut = _mm256_setr_epi8(
-        0, 1, 1, 2, 1, 2, 2, 3, 1, 2, 2, 3, 2, 3, 3, 4, 0, 1, 1, 2, 1, 2, 2, 3, 1, 2, 2, 3, 2, 3,
-        3, 4,
-    );
-    let mask = _mm256_set1_epi8(0x0f);
-    let zero = _mm256_setzero_si256();
-    let mut ones = zero;
-    let mut twos = zero;
-    let mut fours = zero;
-    let mut total = zero;
-
-    let len = src.len();
-    let mut i = 0;
-    while i + 16 <= len {
-        // SAFETY: `i + 16 <= len == src.len() == dst.len()`.
-        unsafe {
-            let v0 = _mm256_loadu_si256(src.as_ptr().add(i).cast());
-            let v1 = _mm256_loadu_si256(src.as_ptr().add(i + 4).cast());
-            let v2 = _mm256_loadu_si256(src.as_ptr().add(i + 8).cast());
-            let v3 = _mm256_loadu_si256(src.as_ptr().add(i + 12).cast());
-            _mm256_storeu_si256(dst.as_mut_ptr().add(i).cast(), v0);
-            _mm256_storeu_si256(dst.as_mut_ptr().add(i + 4).cast(), v1);
-            _mm256_storeu_si256(dst.as_mut_ptr().add(i + 8).cast(), v2);
-            _mm256_storeu_si256(dst.as_mut_ptr().add(i + 12).cast(), v3);
-            let (twos_a, ones1) = csa_avx2(ones, v0, v1);
-            let (twos_b, ones2) = csa_avx2(ones1, v2, v3);
-            ones = ones2;
-            let (fours_a, twos1) = csa_avx2(twos, twos_a, twos_b);
-            twos = twos1;
-            let (eights, fours1) = csa_avx2(fours, fours_a, zero);
-            fours = fours1;
-            total = _mm256_add_epi64(total, popcnt_vec_avx2(eights, lut, mask, zero));
-        }
-        i += 16;
+    use crate::avx2_popcount::{sum_lanes, CarrySaveCount, NibbleCount};
+    use std::arch::x86_64::{_mm256_add_epi64, _mm256_loadu_si256, _mm256_storeu_si256};
+    let count = NibbleCount::new();
+    let mut blocks = CarrySaveCount::new();
+    let (src_blocks, src_tail) = src.as_chunks::<32>();
+    let (dst_blocks, dst_tail) = dst.as_chunks_mut::<32>();
+    for (from, to) in src_blocks.iter().zip(dst_blocks) {
+        let copy = |k: usize| {
+            // SAFETY: both arrays hold eight unaligned vectors of four words,
+            // and `k < 8`.
+            unsafe {
+                let v = _mm256_loadu_si256(from.as_ptr().add(4 * k).cast());
+                _mm256_storeu_si256(to.as_mut_ptr().add(4 * k).cast(), v);
+                v
+            }
+        };
+        blocks.add_eight(copy, count);
     }
-    total = _mm256_slli_epi64::<3>(total);
-    total = _mm256_add_epi64(
-        total,
-        _mm256_slli_epi64::<2>(popcnt_vec_avx2(fours, lut, mask, zero)),
-    );
-    total = _mm256_add_epi64(
-        total,
-        _mm256_slli_epi64::<1>(popcnt_vec_avx2(twos, lut, mask, zero)),
-    );
-    total = _mm256_add_epi64(total, popcnt_vec_avx2(ones, lut, mask, zero));
-    let mut sum = hsum_epi64_avx2(total);
-    while i < len {
-        // SAFETY: `i < len == src.len() == dst.len()`.
-        unsafe {
-            let w = *src.get_unchecked(i);
-            *dst.get_unchecked_mut(i) = w;
-            sum += u64::from(w.count_ones());
-        }
-        i += 1;
+    let mut total = blocks.lanes(count);
+    let (src_vectors, src_tail) = src_tail.as_chunks::<4>();
+    let (dst_vectors, dst_tail) = dst_tail.as_chunks_mut::<4>();
+    for (from, to) in src_vectors.iter().zip(dst_vectors) {
+        // SAFETY: both arrays hold the four words of one unaligned vector.
+        let v = unsafe {
+            let v = _mm256_loadu_si256(from.as_ptr().cast());
+            _mm256_storeu_si256(to.as_mut_ptr().cast(), v);
+            v
+        };
+        total = _mm256_add_epi64(total, count.lanes(v));
     }
-    sum
+    dst_tail.copy_from_slice(src_tail);
+    sum_lanes(total)
+        + src_tail
+            .iter()
+            .map(|w| u64::from(w.count_ones()))
+            .sum::<u64>()
 }
 
-/// AVX2 Harley-Seal CSA popcount (32 `u64` words = 8 YMM vectors per CSA step).
+/// AVX2 popcount, eight vectors per carry-save step.
 #[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "avx2")]
 unsafe fn popcount_words_avx2(src: &[u64]) -> u64 {
-    use std::arch::x86_64::{
-        _mm256_add_epi64, _mm256_loadu_si256, _mm256_set1_epi8, _mm256_setr_epi8,
-        _mm256_setzero_si256, _mm256_slli_epi64,
-    };
-    let lut = _mm256_setr_epi8(
-        0, 1, 1, 2, 1, 2, 2, 3, 1, 2, 2, 3, 2, 3, 3, 4, 0, 1, 1, 2, 1, 2, 2, 3, 1, 2, 2, 3, 2, 3,
-        3, 4,
-    );
-    let mask = _mm256_set1_epi8(0x0f);
-    let zero = _mm256_setzero_si256();
-    let mut ones = zero;
-    let mut twos = zero;
-    let mut fours = zero;
-    let mut eights = zero;
-    let mut total = zero;
-
-    let len = src.len();
-    let mut i = 0;
-    while i + 32 <= len {
-        // SAFETY: `i + 32 <= len == src.len()`.
-        unsafe {
-            let p = src.as_ptr().add(i);
-            let (t0, o0) = csa_avx2(
-                ones,
-                _mm256_loadu_si256(p.cast()),
-                _mm256_loadu_si256(p.add(4).cast()),
-            );
-            let (t1, o1) = csa_avx2(
-                o0,
-                _mm256_loadu_si256(p.add(8).cast()),
-                _mm256_loadu_si256(p.add(12).cast()),
-            );
-            let (f0, tw0) = csa_avx2(twos, t0, t1);
-            let (t2, o2) = csa_avx2(
-                o1,
-                _mm256_loadu_si256(p.add(16).cast()),
-                _mm256_loadu_si256(p.add(20).cast()),
-            );
-            let (t3, o3) = csa_avx2(
-                o2,
-                _mm256_loadu_si256(p.add(24).cast()),
-                _mm256_loadu_si256(p.add(28).cast()),
-            );
-            ones = o3;
-            let (f1, tw1) = csa_avx2(tw0, t2, t3);
-            twos = tw1;
-            let (e0, f2) = csa_avx2(fours, f0, f1);
-            fours = f2;
-            let (sixteens, e1) = csa_avx2(eights, e0, zero);
-            eights = e1;
-            total = _mm256_add_epi64(total, popcnt_vec_avx2(sixteens, lut, mask, zero));
-        }
-        i += 32;
+    use crate::avx2_popcount::{sum_lanes, CarrySaveCount, NibbleCount};
+    use std::arch::x86_64::{_mm256_add_epi64, _mm256_loadu_si256};
+    let count = NibbleCount::new();
+    let mut blocks = CarrySaveCount::new();
+    let (src_blocks, src_tail) = src.as_chunks::<32>();
+    for from in src_blocks {
+        // SAFETY: the array holds eight unaligned vectors of four words, and `k < 8`.
+        let load = |k: usize| unsafe { _mm256_loadu_si256(from.as_ptr().add(4 * k).cast()) };
+        blocks.add_eight(load, count);
     }
-    total = _mm256_slli_epi64::<4>(total);
-    total = _mm256_add_epi64(
-        total,
-        _mm256_slli_epi64::<3>(popcnt_vec_avx2(eights, lut, mask, zero)),
-    );
-    total = _mm256_add_epi64(
-        total,
-        _mm256_slli_epi64::<2>(popcnt_vec_avx2(fours, lut, mask, zero)),
-    );
-    total = _mm256_add_epi64(
-        total,
-        _mm256_slli_epi64::<1>(popcnt_vec_avx2(twos, lut, mask, zero)),
-    );
-    total = _mm256_add_epi64(total, popcnt_vec_avx2(ones, lut, mask, zero));
-    let mut sum = hsum_epi64_avx2(total);
-    while i < len {
-        // SAFETY: `i < len == src.len()`.
-        sum += u64::from(unsafe { src.get_unchecked(i) }.count_ones());
-        i += 1;
+    let mut total = blocks.lanes(count);
+    let (src_vectors, src_tail) = src_tail.as_chunks::<4>();
+    for from in src_vectors {
+        // SAFETY: the array holds the four words of one unaligned vector.
+        let v = unsafe { _mm256_loadu_si256(from.as_ptr().cast()) };
+        total = _mm256_add_epi64(total, count.lanes(v));
     }
-    sum
+    sum_lanes(total)
+        + src_tail
+            .iter()
+            .map(|w| u64::from(w.count_ones()))
+            .sum::<u64>()
 }
 
 /// AVX2 tiled pairwise XOR-popcount: processes 2x2 outer tiles with shared loads
@@ -593,25 +469,13 @@ unsafe fn accumulate_tile_pairs_avx2(
     len: usize,
     counts: &mut [u64],
 ) {
+    use crate::avx2_popcount::{sum_lanes, widen, NibbleCount, BYTE_BATCH};
     use std::arch::x86_64::{
-        __m256i, _mm256_add_epi64, _mm256_add_epi8, _mm256_and_si256, _mm256_loadu_si256,
-        _mm256_sad_epu8, _mm256_set1_epi8, _mm256_setr_epi8, _mm256_setzero_si256,
-        _mm256_shuffle_epi8, _mm256_srli_epi16, _mm256_xor_si256,
+        _mm256_add_epi64, _mm256_add_epi8, _mm256_loadu_si256, _mm256_setzero_si256,
+        _mm256_xor_si256,
     };
 
-    #[inline]
-    #[target_feature(enable = "avx2")]
-    fn byte_pop(v: __m256i, lut: __m256i, mask: __m256i) -> __m256i {
-        let lo = _mm256_shuffle_epi8(lut, _mm256_and_si256(v, mask));
-        let hi = _mm256_shuffle_epi8(lut, _mm256_and_si256(_mm256_srli_epi16(v, 4), mask));
-        _mm256_add_epi8(lo, hi)
-    }
-
-    let lut = _mm256_setr_epi8(
-        0, 1, 1, 2, 1, 2, 2, 3, 1, 2, 2, 3, 2, 3, 3, 4, 0, 1, 1, 2, 1, 2, 2, 3, 1, 2, 2, 3, 2, 3,
-        3, 4,
-    );
-    let mask = _mm256_set1_epi8(0x0f);
+    let count = NibbleCount::new();
     let zero = _mm256_setzero_si256();
     let vec_end = len & !3;
     let base_ptr = buffer.as_ptr();
@@ -627,17 +491,17 @@ unsafe fn accumulate_tile_pairs_avx2(
             let mut tot01 = zero;
             let mut k = 0;
             while k < vec_end {
-                let end = (k + 31 * 4).min(vec_end);
+                let end = (k + 4 * BYTE_BATCH).min(vec_end);
                 let mut acc = zero;
                 while k < end {
                     let x0 = _mm256_loadu_si256(a0.add(k).cast());
                     let x1 = _mm256_loadu_si256(a1.add(k).cast());
-                    acc = _mm256_add_epi8(acc, byte_pop(_mm256_xor_si256(x0, x1), lut, mask));
+                    acc = _mm256_add_epi8(acc, count.bytes(_mm256_xor_si256(x0, x1)));
                     k += 4;
                 }
-                tot01 = _mm256_add_epi64(tot01, _mm256_sad_epu8(acc, zero));
+                tot01 = _mm256_add_epi64(tot01, widen(acc));
             }
-            let mut s01 = hsum_epi64_avx2(tot01);
+            let mut s01 = sum_lanes(tot01);
             for w in vec_end..len {
                 s01 += u64::from((*a0.add(w) ^ *a1.add(w)).count_ones());
             }
@@ -654,7 +518,7 @@ unsafe fn accumulate_tile_pairs_avx2(
                 let mut t11 = zero;
                 let mut k = 0;
                 while k < vec_end {
-                    let end = (k + 31 * 4).min(vec_end);
+                    let end = (k + 4 * BYTE_BATCH).min(vec_end);
                     let mut c00 = zero;
                     let mut c01 = zero;
                     let mut c10 = zero;
@@ -664,21 +528,21 @@ unsafe fn accumulate_tile_pairs_avx2(
                         let x1 = _mm256_loadu_si256(a1.add(k).cast());
                         let y0 = _mm256_loadu_si256(b0.add(k).cast());
                         let y1 = _mm256_loadu_si256(b1.add(k).cast());
-                        c00 = _mm256_add_epi8(c00, byte_pop(_mm256_xor_si256(x0, y0), lut, mask));
-                        c01 = _mm256_add_epi8(c01, byte_pop(_mm256_xor_si256(x0, y1), lut, mask));
-                        c10 = _mm256_add_epi8(c10, byte_pop(_mm256_xor_si256(x1, y0), lut, mask));
-                        c11 = _mm256_add_epi8(c11, byte_pop(_mm256_xor_si256(x1, y1), lut, mask));
+                        c00 = _mm256_add_epi8(c00, count.bytes(_mm256_xor_si256(x0, y0)));
+                        c01 = _mm256_add_epi8(c01, count.bytes(_mm256_xor_si256(x0, y1)));
+                        c10 = _mm256_add_epi8(c10, count.bytes(_mm256_xor_si256(x1, y0)));
+                        c11 = _mm256_add_epi8(c11, count.bytes(_mm256_xor_si256(x1, y1)));
                         k += 4;
                     }
-                    t00 = _mm256_add_epi64(t00, _mm256_sad_epu8(c00, zero));
-                    t01 = _mm256_add_epi64(t01, _mm256_sad_epu8(c01, zero));
-                    t10 = _mm256_add_epi64(t10, _mm256_sad_epu8(c10, zero));
-                    t11 = _mm256_add_epi64(t11, _mm256_sad_epu8(c11, zero));
+                    t00 = _mm256_add_epi64(t00, widen(c00));
+                    t01 = _mm256_add_epi64(t01, widen(c01));
+                    t10 = _mm256_add_epi64(t10, widen(c10));
+                    t11 = _mm256_add_epi64(t11, widen(c11));
                 }
-                let mut s00 = hsum_epi64_avx2(t00);
-                let mut s01 = hsum_epi64_avx2(t01);
-                let mut s10 = hsum_epi64_avx2(t10);
-                let mut s11 = hsum_epi64_avx2(t11);
+                let mut s00 = sum_lanes(t00);
+                let mut s01 = sum_lanes(t01);
+                let mut s10 = sum_lanes(t10);
+                let mut s11 = sum_lanes(t11);
                 for w in vec_end..len {
                     let x0 = *a0.add(w);
                     let x1 = *a1.add(w);
@@ -701,22 +565,22 @@ unsafe fn accumulate_tile_pairs_avx2(
                 let mut t1 = zero;
                 let mut k = 0;
                 while k < vec_end {
-                    let end = (k + 31 * 4).min(vec_end);
+                    let end = (k + 4 * BYTE_BATCH).min(vec_end);
                     let mut c0 = zero;
                     let mut c1 = zero;
                     while k < end {
                         let y = _mm256_loadu_si256(bj.add(k).cast());
                         let x0 = _mm256_loadu_si256(a0.add(k).cast());
                         let x1 = _mm256_loadu_si256(a1.add(k).cast());
-                        c0 = _mm256_add_epi8(c0, byte_pop(_mm256_xor_si256(x0, y), lut, mask));
-                        c1 = _mm256_add_epi8(c1, byte_pop(_mm256_xor_si256(x1, y), lut, mask));
+                        c0 = _mm256_add_epi8(c0, count.bytes(_mm256_xor_si256(x0, y)));
+                        c1 = _mm256_add_epi8(c1, count.bytes(_mm256_xor_si256(x1, y)));
                         k += 4;
                     }
-                    t0 = _mm256_add_epi64(t0, _mm256_sad_epu8(c0, zero));
-                    t1 = _mm256_add_epi64(t1, _mm256_sad_epu8(c1, zero));
+                    t0 = _mm256_add_epi64(t0, widen(c0));
+                    t1 = _mm256_add_epi64(t1, widen(c1));
                 }
-                let mut s0 = hsum_epi64_avx2(t0);
-                let mut s1 = hsum_epi64_avx2(t1);
+                let mut s0 = sum_lanes(t0);
+                let mut s1 = sum_lanes(t1);
                 for w in vec_end..len {
                     let y = *bj.add(w);
                     s0 += u64::from((*a0.add(w) ^ y).count_ones());
@@ -813,44 +677,33 @@ unsafe fn xor_many_avx512<const R: usize>(a: &[u64], partners: [&[u64]; R]) -> [
 #[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "avx2")]
 unsafe fn xor_many_avx2<const R: usize>(a: &[u64], partners: [&[u64]; R]) -> [u64; R] {
+    use crate::avx2_popcount::{sum_lanes, widen, NibbleCount, BYTE_BATCH};
     use std::arch::x86_64::{
-        _mm256_add_epi64, _mm256_add_epi8, _mm256_and_si256, _mm256_loadu_si256, _mm256_sad_epu8,
-        _mm256_set1_epi8, _mm256_setr_epi8, _mm256_setzero_si256, _mm256_shuffle_epi8,
-        _mm256_srli_epi16, _mm256_storeu_si256, _mm256_xor_si256,
+        _mm256_add_epi64, _mm256_add_epi8, _mm256_loadu_si256, _mm256_setzero_si256,
+        _mm256_xor_si256,
     };
-    let lookup = _mm256_setr_epi8(
-        0, 1, 1, 2, 1, 2, 2, 3, 1, 2, 2, 3, 2, 3, 3, 4, 0, 1, 1, 2, 1, 2, 2, 3, 1, 2, 2, 3, 2, 3,
-        3, 4,
-    );
-    let mask = _mm256_set1_epi8(15);
+    let count = NibbleCount::new();
     let zero = _mm256_setzero_si256();
     let mut totals = [zero; R];
     let mut i = 0;
     while i + 4 <= a.len() {
-        // 31 vectors keep every byte accumulator at most 31 * 8 = 248.
-        let end = i + ((a.len() - i) / 4).min(31) * 4;
+        let end = i + ((a.len() - i) / 4).min(BYTE_BATCH) * 4;
         let mut acc = [zero; R];
         while i < end {
             let x = _mm256_loadu_si256(a.as_ptr().add(i).cast());
             for j in 0..R {
                 let y = _mm256_loadu_si256(partners[j].as_ptr().add(i).cast());
-                let v = _mm256_xor_si256(x, y);
-                let lo = _mm256_shuffle_epi8(lookup, _mm256_and_si256(v, mask));
-                let hi =
-                    _mm256_shuffle_epi8(lookup, _mm256_and_si256(_mm256_srli_epi16(v, 4), mask));
-                acc[j] = _mm256_add_epi8(acc[j], _mm256_add_epi8(lo, hi));
+                acc[j] = _mm256_add_epi8(acc[j], count.bytes(_mm256_xor_si256(x, y)));
             }
             i += 4;
         }
         for j in 0..R {
-            totals[j] = _mm256_add_epi64(totals[j], _mm256_sad_epu8(acc[j], zero));
+            totals[j] = _mm256_add_epi64(totals[j], widen(acc[j]));
         }
     }
     let mut result = [0u64; R];
     for j in 0..R {
-        let mut lanes = [0u64; 4];
-        _mm256_storeu_si256(lanes.as_mut_ptr().cast(), totals[j]);
-        result[j] = lanes.into_iter().sum();
+        result[j] = sum_lanes(totals[j]);
         for k in i..a.len() {
             result[j] += u64::from((a[k] ^ partners[j][k]).count_ones());
         }
