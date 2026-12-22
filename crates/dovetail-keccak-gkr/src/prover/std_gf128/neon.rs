@@ -13,12 +13,17 @@ use crate::kernels::{GROUP, GROUPS_PER_BLOCK};
 #[cfg(target_feature = "aes")]
 use crate::primitives::field::{Unreduced, F};
 
-use super::Element;
+use super::{Element, ROW_BITS};
 
-const ROW_BITS: usize = 320;
 #[cfg(target_feature = "aes")]
 const GF128_POLY: u64 = 0x87; // x^7 + x^2 + x + 1
 
+/// Fold one row of a block, all four groups, by lookups in the sixteen byte tables, with
+/// three-way XOR.
+///
+/// # Safety
+/// The CPU must support SHA3 (`eor3`). `block` must hold positions `start..start + ROW_BITS`, eight words each, and every
+/// `dst` slice at least `ROW_BITS` words. No pointer needs more than `u64` alignment.
 #[target_feature(enable = "sha3")]
 #[inline]
 pub(super) unsafe fn fold_keccak_row_groups_sha3(
@@ -27,7 +32,8 @@ pub(super) unsafe fn fold_keccak_row_groups_sha3(
     tables: &[[Element; 256]; 2 * GROUP],
     dst: [(&mut [u64], &mut [u64]); GROUPS_PER_BLOCK],
 ) {
-    // SAFETY: Caller verified `sha3`; `block` has 8 words per position; each `dst` slice has 320 elements.
+    // SAFETY: the caller provides SHA3 and the lengths. A byte indexes a table of 256
+    // two-word entries, and `tmp` is ours.
     unsafe {
         let mut tmp = [[vdupq_n_u64(0); ROW_BITS]; GROUPS_PER_BLOCK];
         for wi in 0..2 {
@@ -80,6 +86,11 @@ pub(super) unsafe fn fold_keccak_row_groups_sha3(
     }
 }
 
+/// Fold one row of a block, all four groups, by lookups in the sixteen byte tables.
+///
+/// # Safety
+/// The target must enable NEON. `block` must hold positions `start..start + ROW_BITS`, eight words each, and every
+/// `dst` slice at least `ROW_BITS` words. No pointer needs more than `u64` alignment.
 #[inline]
 pub(super) unsafe fn fold_keccak_row_groups_neon(
     block: &[u64],
@@ -87,7 +98,8 @@ pub(super) unsafe fn fold_keccak_row_groups_neon(
     tables: &[[Element; 256]; 2 * GROUP],
     dst: [(&mut [u64], &mut [u64]); GROUPS_PER_BLOCK],
 ) {
-    // SAFETY: NEON is baseline on AArch64; lengths checked by caller.
+    // SAFETY: the target enables NEON and the caller provides the lengths of `dst`. The other
+    // accesses are checked, and a table entry is two words.
     unsafe {
         let mut tmp = [[vdupq_n_u64(0); ROW_BITS]; GROUPS_PER_BLOCK];
         for wi in 0..2 {
@@ -119,10 +131,14 @@ pub(super) unsafe fn fold_keccak_row_groups_neon(
     }
 }
 
+/// Elements `j` and `j + 1`, a register per plane.
+///
+/// # Safety
+/// The target must enable NEON, and both planes must hold `j + 2` words.
 #[cfg(target_feature = "aes")]
 #[inline(always)]
 unsafe fn load_pair(slices: (&[u64], &[u64]), j: usize) -> [uint64x2_t; 2] {
-    // SAFETY: callers ensure `j + 2 <= slices.0.len()` and `slices.1.len()`.
+    // SAFETY: the caller bounds `j + 2` by both planes; the loads need `u64` alignment only.
     unsafe {
         [
             vld1q_u64(slices.0.as_ptr().add(j)),
@@ -131,17 +147,24 @@ unsafe fn load_pair(slices: (&[u64], &[u64]), j: usize) -> [uint64x2_t; 2] {
     }
 }
 
+/// # Safety
+/// The target must enable NEON.
 #[cfg(target_feature = "aes")]
 #[inline(always)]
 unsafe fn xor2(a: &[uint64x2_t; 2], b: &[uint64x2_t; 2]) -> [uint64x2_t; 2] {
-    // SAFETY: NEON is enabled.
+    // SAFETY: the caller provides NEON; no memory is read.
     unsafe { [veorq_u64(a[0], b[0]), veorq_u64(a[1], b[1])] }
 }
 
+/// The products of two pairs of elements, per element as `[low, middle, high]` 128-bit terms at
+/// words 0, 1 and 2.
+///
+/// # Safety
+/// The CPU must support AES/PMULL.
 #[cfg(target_feature = "aes")]
 #[inline(always)]
 unsafe fn karatsuba(a: &[uint64x2_t; 2], b: &[uint64x2_t; 2]) -> [[uint64x2_t; 3]; 2] {
-    // SAFETY: AES/PMULL is enabled.
+    // SAFETY: the caller provides AES/PMULL; no memory is read.
     unsafe {
         let sa = veorq_u64(a[0], a[1]);
         let sb = veorq_u64(b[0], b[1]);
@@ -155,10 +178,14 @@ unsafe fn karatsuba(a: &[uint64x2_t; 2], b: &[uint64x2_t; 2]) -> [[uint64x2_t; 3
     }
 }
 
+/// The four words of two products, a register per word.
+///
+/// # Safety
+/// The target must enable NEON.
 #[cfg(target_feature = "aes")]
 #[inline(always)]
 unsafe fn karatsuba_words(sums: &[[uint64x2_t; 3]; 2]) -> [uint64x2_t; 4] {
-    // SAFETY: NEON is enabled.
+    // SAFETY: the caller provides NEON; no memory is read.
     unsafe {
         let w0 = vzip1q_u64(sums[0][0], sums[1][0]);
         let w1 = veorq_u64(
@@ -176,10 +203,13 @@ unsafe fn karatsuba_words(sums: &[[uint64x2_t; 3]; 2]) -> [uint64x2_t; 4] {
 
 /// Reduce two 256-bit carry-less products modulo `x^128 + x^7 + x^2 + x + 1`
 /// using 4 `pmull` instructions against `0x87` (2 `pmull`/element).
+///
+/// # Safety
+/// The CPU must support AES/PMULL.
 #[cfg(target_feature = "aes")]
 #[inline(always)]
 unsafe fn reduce_gf128_pmull(w: [uint64x2_t; 4], poly: uint64x2_t) -> [uint64x2_t; 2] {
-    // SAFETY: AES/PMULL is enabled.
+    // SAFETY: the caller provides AES/PMULL; no memory is read.
     unsafe {
         let [w0, w1, h0, h1] = w;
         let t1_lo = mul_lo(h1, poly);
@@ -195,6 +225,11 @@ unsafe fn reduce_gf128_pmull(w: [uint64x2_t; 4], poly: uint64x2_t) -> [uint64x2_
     }
 }
 
+/// `dst[j] = lo[j] + rho * (lo[j] + hi[j])` for `j < len`.
+///
+/// # Safety
+/// The CPU must support AES/PMULL. `len` must be even and at most the length of each of the
+/// six planes. No pointer needs more than `u64` alignment.
 #[cfg(target_feature = "aes")]
 #[inline]
 pub(super) unsafe fn fold_row_planes_pmull(
@@ -204,7 +239,8 @@ pub(super) unsafe fn fold_row_planes_pmull(
     rho: F,
     len: usize,
 ) {
-    // SAFETY: Caller checked lengths and even `len`; AES/PMULL enabled.
+    // SAFETY: the caller provides AES/PMULL and an even `len` within every plane, so each pair
+    // `j..j + 2` is in bounds.
     unsafe {
         let ch = [vdupq_n_u64(rho.c0), vdupq_n_u64(rho.c1)];
         let poly = vdupq_n_u64(GF128_POLY);
@@ -220,10 +256,14 @@ pub(super) unsafe fn fold_row_planes_pmull(
     }
 }
 
+/// Add a sum of `[low, middle, high]` terms to `dst`.
+///
+/// # Safety
+/// The target must enable NEON.
 #[cfg(target_feature = "aes")]
 #[inline(always)]
 unsafe fn finish_unreduced(dst: &mut Unreduced, acc: &[uint64x2_t; 3]) {
-    // SAFETY: NEON is enabled.
+    // SAFETY: the caller provides NEON; no memory is read.
     unsafe {
         let w0 = vgetq_lane_u64::<0>(acc[0]);
         let w1 = vgetq_lane_u64::<1>(acc[0]) ^ vgetq_lane_u64::<0>(acc[1]);
@@ -235,6 +275,11 @@ unsafe fn finish_unreduced(dst: &mut Unreduced, acc: &[uint64x2_t; 3]) {
     }
 }
 
+/// The sums of [`super::chi_lane_dots`].
+///
+/// # Safety
+/// The CPU must support AES/PMULL. `width` must be even and at most the length of each of the
+/// twelve planes. No pointer needs more than `u64` alignment.
 #[cfg(target_feature = "aes")]
 #[allow(clippy::too_many_arguments)]
 #[inline]
@@ -252,7 +297,8 @@ pub(super) unsafe fn chi_lane_dots_pmull(
     width: usize,
     direct: bool,
 ) {
-    // SAFETY: Caller checked lengths and even `width`; AES/PMULL enabled.
+    // SAFETY: the caller provides AES/PMULL and an even `width` within every plane, so each
+    // pair `j..j + 2` is in bounds.
     unsafe {
         let kap = [vdupq_n_u64(kappa.c0), vdupq_n_u64(kappa.c1)];
         let poly = vdupq_n_u64(GF128_POLY);

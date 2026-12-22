@@ -20,8 +20,12 @@ use crate::kernels::{GROUP, GROUPS_PER_BLOCK};
 use crate::primitives::field::{Unreduced, F};
 use crate::primitives::multilinear::eq_table;
 use crate::rmfe::RMFE;
+use crate::witness::BLOCK_WORDS;
 
 pub(super) type Element = [u64; 2];
+
+/// Positions in one Keccak row: five lanes of 64 bits.
+const ROW_BITS: usize = 320;
 
 /// Precompute standard-basis byte lookup tables (`16` tables = 64 KiB total) for
 /// `sum_{q=0}^{GROUP-1} eval(embed(u16_q), s) * fold[q]`.
@@ -46,38 +50,53 @@ pub(super) fn build_table_fold_bytes(s: F, rhos: &[F]) -> Vec<[Element; 256]> {
     tables
 }
 
-/// L1-tiled fold of a 320-position Keccak row (all 4 groups of a block) into planar `(lo, hi)` slices.
-#[allow(clippy::too_many_arguments)]
+/// Fold positions `start..start + 320` of a block, all four groups, into planar `(lo, hi)`
+/// slices.
+///
+/// # Panics
+/// Panics unless `block` holds every position read and each of the eight `dst` slices has
+/// exactly 320 words.
 pub(super) fn fold_keccak_row_groups(
     block: &[u64],
     start: usize,
     tables: &[[Element; 256]; 2 * GROUP],
     dst: [(&mut [u64], &mut [u64]); GROUPS_PER_BLOCK],
 ) {
-    const ROW_BITS: usize = 320;
-    const _: () = assert!(GROUP == 8 && GROUPS_PER_BLOCK == 4);
-    for (lo, hi) in &dst {
-        debug_assert_eq!(lo.len(), ROW_BITS);
-        debug_assert_eq!(hi.len(), ROW_BITS);
-    }
+    const _: () = assert!(GROUP == 8 && GROUPS_PER_BLOCK == 4 && BLOCK_WORDS == 8);
+    // The kernels read and write through raw pointers, so these checks hold in every build.
+    // The subtraction cannot wrap, whatever `start` is.
+    assert!(
+        (block.len() / BLOCK_WORDS)
+            .checked_sub(start)
+            .is_some_and(|rest| rest >= ROW_BITS),
+        "the block ends before the row"
+    );
+    assert!(
+        dst.iter()
+            .all(|(lo, hi)| lo.len() == ROW_BITS && hi.len() == ROW_BITS),
+        "a destination plane is not one row long"
+    );
 
     #[cfg(aarch64_neon_le)]
     {
         if std::arch::is_aarch64_feature_detected!("sha3") {
-            // SAFETY: `sha3` verified above; slice lengths checked.
+            // SAFETY: `sha3` was detected above, and the assertions above establish the
+            // lengths of `block` and `dst`.
             unsafe {
                 neon::fold_keccak_row_groups_sha3(block, start, tables, dst);
             }
             return;
         }
-        // SAFETY: NEON is baseline on AArch64; slice lengths checked.
+        // SAFETY: this cfg enables NEON, and the assertions above establish the lengths of
+        // `block` and `dst`.
         unsafe {
             neon::fold_keccak_row_groups_neon(block, start, tables, dst);
         }
     }
 
     #[cfg(target_arch = "x86_64")]
-    {
+    // SAFETY: the assertions above establish the lengths of `block` and `dst`.
+    unsafe {
         x86::fold_keccak_row_groups(block, start, tables, dst);
     }
 
@@ -92,7 +111,6 @@ fn fold_keccak_row_groups_portable(
     tables: &[[Element; 256]; 2 * GROUP],
     dst: [(&mut [u64], &mut [u64]); GROUPS_PER_BLOCK],
 ) {
-    const ROW_BITS: usize = 320;
     let mut tmp = [[[0_u64; 2]; ROW_BITS]; GROUPS_PER_BLOCK];
     for wi in 0..2 {
         let t = &tables[8 * wi..8 * wi + 8];
@@ -138,12 +156,14 @@ pub(super) fn fold_row_planes(
     );
     #[cfg(all(aarch64_neon_le, target_feature = "aes"))]
     if len.is_multiple_of(2) {
-        // SAFETY: AES/PMULL enabled at compile time; even `len` and bounds checked.
+        // SAFETY: AES/PMULL is enabled at compile time, `len` is even and the assertion above
+        // bounds it by every slice.
         unsafe { neon::fold_row_planes_pmull(dst, lo, hi, rho, len) };
         return;
     }
     #[cfg(target_arch = "x86_64")]
-    {
+    // SAFETY: the assertion above bounds `len` by every slice.
+    unsafe {
         x86::fold_row_planes(dst, lo, hi, rho, len);
     }
     #[cfg(not(target_arch = "x86_64"))]
@@ -200,7 +220,8 @@ pub(super) fn chi_lane_dots(
     );
     #[cfg(all(aarch64_neon_le, target_feature = "aes"))]
     if width.is_multiple_of(2) {
-        // SAFETY: AES/PMULL enabled at compile time; even `width` and bounds checked.
+        // SAFETY: AES/PMULL is enabled at compile time, `width` is even and the assertion
+        // above bounds it by every slice.
         unsafe {
             neon::chi_lane_dots_pmull(
                 zero, infinity, endpoint, weights, constant, a0, a1, b0, b1, kappa, width, direct,
@@ -209,7 +230,8 @@ pub(super) fn chi_lane_dots(
         return;
     }
     #[cfg(target_arch = "x86_64")]
-    {
+    // SAFETY: the assertion above bounds `width` by every slice.
+    unsafe {
         x86::chi_lane_dots(
             zero, infinity, endpoint, weights, constant, a0, a1, b0, b1, kappa, width, direct,
         );
@@ -293,6 +315,55 @@ mod tests {
                 assert_eq!(ge.reduce(), ee.reduce(), "chi end len {n} direct {direct}");
             }
         }
+    }
+
+    /// The four destinations of a row fold over the two halves of its output.
+    fn row_planes<'a>(
+        lo: &'a mut [[u64; ROW_BITS]; GROUPS_PER_BLOCK],
+        hi: &'a mut [[u64; ROW_BITS]; GROUPS_PER_BLOCK],
+    ) -> [(&'a mut [u64], &'a mut [u64]); GROUPS_PER_BLOCK] {
+        let mut hi = hi.iter_mut();
+        lo.each_mut()
+            .map(|lo| (lo.as_mut_slice(), hi.next().unwrap().as_mut_slice()))
+    }
+
+    /// Fold one row with `block_words` words of block and a last plane of `plane_words` words.
+    fn fold_with_lengths(block_words: usize, start: usize, plane_words: usize) {
+        let tables = build_table_fold_bytes(F::ONE, &[F::ONE; 3]);
+        let block = vec![0u64; block_words];
+        // The buffers hold whole rows, so a missing check would not corrupt memory here.
+        let (mut lo, mut hi) = ([[0u64; ROW_BITS]; 4], [[0u64; ROW_BITS]; 4]);
+        let mut dst = row_planes(&mut lo, &mut hi);
+        let last = std::mem::take(&mut dst[3].1);
+        dst[3].1 = &mut last[..plane_words];
+        fold_keccak_row_groups(&block, start, tables.as_slice().try_into().unwrap(), dst);
+    }
+
+    #[test]
+    fn a_row_that_ends_with_its_block_is_folded() {
+        fold_with_lengths(2 * ROW_BITS * BLOCK_WORDS, ROW_BITS, ROW_BITS);
+    }
+
+    #[test]
+    #[should_panic(expected = "a destination plane is not one row long")]
+    fn a_short_destination_plane_is_refused() {
+        fold_with_lengths(ROW_BITS * BLOCK_WORDS, 0, ROW_BITS - 1);
+    }
+
+    #[test]
+    #[should_panic(expected = "the block ends before the row")]
+    fn a_short_block_is_refused() {
+        fold_with_lengths(2 * ROW_BITS * BLOCK_WORDS - 1, ROW_BITS, ROW_BITS);
+    }
+
+    #[test]
+    #[should_panic(expected = "the block ends before the row")]
+    fn a_start_whose_word_index_overflows_is_refused() {
+        fold_with_lengths(
+            ROW_BITS * BLOCK_WORDS,
+            usize::MAX / BLOCK_WORDS + 1,
+            ROW_BITS,
+        );
     }
 
     #[test]

@@ -22,9 +22,8 @@ use std::sync::OnceLock;
 use crate::kernels::{GROUP, GROUPS_PER_BLOCK};
 use crate::primitives::field::{Unreduced, F};
 
-use super::{chi_lane_dots_portable, fold_row_planes_portable, Element};
+use super::{chi_lane_dots_portable, fold_row_planes_portable, Element, ROW_BITS};
 
-const ROW_BITS: usize = 320;
 const TILE_BITS: usize = 64;
 const GF128_POLY: i64 = 0x87;
 
@@ -71,7 +70,12 @@ fn detect_level() -> StdLevel {
     })
 }
 
-pub(super) fn fold_keccak_row_groups(
+/// [`super::fold_keccak_row_groups`] on the detected level.
+///
+/// # Safety
+/// `block` must hold positions `start..start + ROW_BITS`, eight words each, and every `dst`
+/// slice at least `ROW_BITS` words. No pointer needs more than `u64` alignment.
+pub(super) unsafe fn fold_keccak_row_groups(
     block: &[u64],
     start: usize,
     tables: &[[Element; 256]; 2 * GROUP],
@@ -79,11 +83,12 @@ pub(super) fn fold_keccak_row_groups(
 ) {
     match detect_level() {
         StdLevel::Avx512 => {
-            // SAFETY: `detect_level` verified AVX-512F + AVX-512VL.
+            // SAFETY: `detect_level` found AVX-512F and AVX-512VL, and the caller provides the
+            // lengths.
             unsafe { fold_rows_avx512vl(block, start, tables, dst) }
         }
         StdLevel::Avx2Vpclmul | StdLevel::Avx2Pclmul | StdLevel::Pclmul | StdLevel::Portable => {
-            // SAFETY: SSE2 is baseline on x86_64.
+            // SAFETY: every x86-64 CPU has SSE2, and the caller provides the lengths.
             unsafe { fold_rows_sse2(block, start, tables, dst) }
         }
     }
@@ -91,6 +96,11 @@ pub(super) fn fold_keccak_row_groups(
 
 /// 16 KiB L1D-tiled table fold (4 byte tables = 16 KiB + 4 KiB tile buffer = 20 KiB < 32 KiB L1D)
 /// using AVX-512VL 3-way `_mm_ternarylogic_epi64::<0x96>`.
+///
+/// # Safety
+/// The CPU must support AVX-512F and AVX-512VL. `block` must hold positions
+/// `start..start + ROW_BITS`, eight words each, and every `dst` slice at least `ROW_BITS`
+/// words. No pointer needs more than `u64` alignment.
 #[target_feature(enable = "avx512f,avx512vl")]
 unsafe fn fold_rows_avx512vl(
     block: &[u64],
@@ -98,7 +108,10 @@ unsafe fn fold_rows_avx512vl(
     tables: &[[Element; 256]; 2 * GROUP],
     mut dst: [(&mut [u64], &mut [u64]); GROUPS_PER_BLOCK],
 ) {
-    // SAFETY: AVX-512F/VL verified by caller; `ROW_BITS == 320 == 5 * TILE_BITS`.
+    const _: () = assert!(ROW_BITS.is_multiple_of(TILE_BITS));
+    // SAFETY: the caller provides AVX-512F/VL and the lengths; `start + tile + off` stays below
+    // `start + ROW_BITS`, `tile + k + 2` stays within `ROW_BITS`, and a byte indexes a table of
+    // 256 two-word entries.
     unsafe {
         let mut tmp = [[_mm_setzero_si128(); TILE_BITS]; GROUPS_PER_BLOCK];
         for tile in (0..ROW_BITS).step_by(TILE_BITS) {
@@ -143,6 +156,10 @@ unsafe fn fold_rows_avx512vl(
 }
 
 /// 16 KiB L1D-tiled table fold using baseline SSE2 128-bit loads/XORs.
+///
+/// # Safety
+/// `block` must hold positions `start..start + ROW_BITS`, eight words each, and every `dst`
+/// slice at least `ROW_BITS` words. No pointer needs more than `u64` alignment.
 #[target_feature(enable = "sse2")]
 unsafe fn fold_rows_sse2(
     block: &[u64],
@@ -150,7 +167,10 @@ unsafe fn fold_rows_sse2(
     tables: &[[Element; 256]; 2 * GROUP],
     mut dst: [(&mut [u64], &mut [u64]); GROUPS_PER_BLOCK],
 ) {
-    // SAFETY: SSE2 is baseline on x86_64; `ROW_BITS == 320 == 5 * TILE_BITS`.
+    const _: () = assert!(ROW_BITS.is_multiple_of(TILE_BITS));
+    // SAFETY: the caller provides the lengths; `start + tile + off` stays below
+    // `start + ROW_BITS`, `tile + k + 2` stays within `ROW_BITS`, and a byte indexes a table of
+    // 256 two-word entries.
     unsafe {
         let mut tmp = [[_mm_setzero_si128(); TILE_BITS]; GROUPS_PER_BLOCK];
         for tile in (0..ROW_BITS).step_by(TILE_BITS) {
@@ -194,7 +214,11 @@ unsafe fn fold_rows_sse2(
     }
 }
 
-pub(super) fn fold_row_planes(
+/// [`super::fold_row_planes`] on the detected level.
+///
+/// # Safety
+/// `len` must be at most the length of each of the six planes.
+pub(super) unsafe fn fold_row_planes(
     dst: (&mut [u64], &mut [u64]),
     lo: (&[u64], &[u64]),
     hi: (&[u64], &[u64]),
@@ -203,23 +227,27 @@ pub(super) fn fold_row_planes(
 ) {
     match detect_level() {
         StdLevel::Avx512 => {
-            // SAFETY: `detect_level` verified AVX-512F + BW + VL + VPCLMULQDQ.
+            // SAFETY: `detect_level` found AVX-512F + BW + VL + VPCLMULQDQ, and the caller bounds the length.
             unsafe { avx512::fold_row_planes(dst, lo, hi, rho, len) }
         }
         StdLevel::Avx2Vpclmul => {
-            // SAFETY: `detect_level` verified AVX2 + VPCLMULQDQ.
+            // SAFETY: `detect_level` found AVX2 + VPCLMULQDQ, and the caller bounds the length.
             unsafe { avx2_vpclmul::fold_row_planes(dst, lo, hi, rho, len) }
         }
         StdLevel::Avx2Pclmul | StdLevel::Pclmul => {
-            // SAFETY: `detect_level` verified PCLMULQDQ.
+            // SAFETY: `detect_level` found PCLMULQDQ, and the caller bounds the length.
             unsafe { pclmul::fold_row_planes(dst, lo, hi, rho, len) }
         }
         StdLevel::Portable => fold_row_planes_portable(dst, lo, hi, rho, len),
     }
 }
 
+/// [`super::chi_lane_dots`] on the detected level.
+///
+/// # Safety
+/// `width` must be at most the length of each of the twelve planes.
 #[allow(clippy::too_many_arguments)]
-pub(super) fn chi_lane_dots(
+pub(super) unsafe fn chi_lane_dots(
     zero: &mut Unreduced,
     infinity: &mut Unreduced,
     endpoint: &mut Unreduced,
@@ -235,7 +263,7 @@ pub(super) fn chi_lane_dots(
 ) {
     match detect_level() {
         StdLevel::Avx512 => {
-            // SAFETY: `detect_level` verified AVX-512F + BW + VL + VPCLMULQDQ.
+            // SAFETY: `detect_level` found AVX-512F + BW + VL + VPCLMULQDQ, and the caller bounds the length.
             unsafe {
                 avx512::chi_lane_dots(
                     zero, infinity, endpoint, weights, constant, a0, a1, b0, b1, kappa, width,
@@ -244,7 +272,7 @@ pub(super) fn chi_lane_dots(
             }
         }
         StdLevel::Avx2Vpclmul => {
-            // SAFETY: `detect_level` verified AVX2 + VPCLMULQDQ.
+            // SAFETY: `detect_level` found AVX2 + VPCLMULQDQ, and the caller bounds the length.
             unsafe {
                 avx2_vpclmul::chi_lane_dots(
                     zero, infinity, endpoint, weights, constant, a0, a1, b0, b1, kappa, width,
@@ -253,7 +281,7 @@ pub(super) fn chi_lane_dots(
             }
         }
         StdLevel::Avx2Pclmul | StdLevel::Pclmul => {
-            // SAFETY: `detect_level` verified PCLMULQDQ.
+            // SAFETY: `detect_level` found PCLMULQDQ, and the caller bounds the length.
             unsafe {
                 pclmul::chi_lane_dots(
                     zero, infinity, endpoint, weights, constant, a0, a1, b0, b1, kappa, width,
@@ -271,10 +299,13 @@ pub(super) fn chi_lane_dots(
 mod avx512 {
     use super::*;
 
+    /// # Safety
+    /// The CPU must support AVX-512F, AVX-512BW, AVX-512VL and VPCLMULQDQ. Both planes must
+    /// hold `j + 4` words.
     #[inline]
     #[target_feature(enable = "avx512f,avx512bw,avx512vl,vpclmulqdq")]
     unsafe fn load4(slices: (&[u64], &[u64]), j: usize, idx: __m512i) -> __m512i {
-        // SAFETY: Caller ensures `j + 4 <= slices.{0,1}.len()`.
+        // SAFETY: the caller bounds `j + 4` by both planes; the loads are unaligned.
         unsafe {
             let lo = _mm512_castsi256_si512(_mm256_loadu_si256(slices.0.as_ptr().add(j).cast()));
             let hi = _mm512_castsi256_si512(_mm256_loadu_si256(slices.1.as_ptr().add(j).cast()));
@@ -282,10 +313,13 @@ mod avx512 {
         }
     }
 
+    /// # Safety
+    /// The CPU must support AVX-512F, AVX-512BW, AVX-512VL and VPCLMULQDQ. Both planes must
+    /// hold `j + 4` words.
     #[inline]
     #[target_feature(enable = "avx512f,avx512bw,avx512vl,vpclmulqdq")]
     unsafe fn store4(dst: (&mut [u64], &mut [u64]), j: usize, v: __m512i, deinterleave: __m512i) {
-        // SAFETY: Caller ensures `j + 4 <= dst.{0,1}.len()`.
+        // SAFETY: the caller bounds `j + 4` by both planes; the stores are unaligned.
         unsafe {
             let split = _mm512_permutexvar_epi64(deinterleave, v);
             _mm256_storeu_si256(
@@ -299,6 +333,8 @@ mod avx512 {
         }
     }
 
+    /// # Safety
+    /// The CPU must support AVX-512F, AVX-512BW, AVX-512VL and VPCLMULQDQ.
     #[inline]
     #[target_feature(enable = "avx512f,avx512bw,avx512vl,vpclmulqdq")]
     unsafe fn mul4_wide(a: __m512i, b: __m512i) -> (__m512i, __m512i) {
@@ -312,6 +348,8 @@ mod avx512 {
         (lo, hi)
     }
 
+    /// # Safety
+    /// The CPU must support AVX-512F, AVX-512BW, AVX-512VL and VPCLMULQDQ.
     #[inline]
     #[target_feature(enable = "avx512f,avx512bw,avx512vl,vpclmulqdq")]
     unsafe fn reduce4(lo: __m512i, hi: __m512i, poly: __m512i) -> __m512i {
@@ -322,6 +360,8 @@ mod avx512 {
         _mm512_xor_si512(lo_p, t0)
     }
 
+    /// # Safety
+    /// The CPU must support AVX-512F, AVX-512BW, AVX-512VL and VPCLMULQDQ.
     #[inline]
     #[target_feature(enable = "avx512f,avx512bw,avx512vl,vpclmulqdq")]
     unsafe fn mul4(a: __m512i, b: __m512i, poly: __m512i) -> __m512i {
@@ -329,6 +369,8 @@ mod avx512 {
         reduce4(lo, hi, poly)
     }
 
+    /// # Safety
+    /// The CPU must support AVX-512F, AVX-512BW, AVX-512VL and VPCLMULQDQ.
     #[inline]
     #[target_feature(enable = "avx512f,avx512bw,avx512vl,vpclmulqdq")]
     unsafe fn hxor_zmm(v: __m512i) -> u128 {
@@ -343,6 +385,9 @@ mod avx512 {
         unsafe { core::mem::transmute::<__m128i, u128>(x128) }
     }
 
+    /// # Safety
+    /// The CPU must support AVX-512F, AVX-512BW, AVX-512VL and VPCLMULQDQ. `len` must be at most the
+    /// length of each of the six planes. No pointer needs more than `u64` alignment.
     #[target_feature(enable = "avx512f,avx512bw,avx512vl,vpclmulqdq")]
     pub(super) unsafe fn fold_row_planes(
         dst: (&mut [u64], &mut [u64]),
@@ -365,7 +410,7 @@ mod avx512 {
         );
         let poly = _mm512_set1_epi64(GF128_POLY);
         let main = len & !3;
-        // SAFETY: `j + 4 <= main <= len`; slice lengths verified by caller.
+        // SAFETY: `j + 4 <= main <= len`, and the caller bounds `len` by every plane.
         unsafe {
             for j in (0..main).step_by(4) {
                 let l = load4(lo, j, interleave);
@@ -386,6 +431,9 @@ mod avx512 {
         }
     }
 
+    /// # Safety
+    /// The CPU must support AVX-512F, AVX-512BW, AVX-512VL and VPCLMULQDQ. `width` must be at most the
+    /// length of each of the twelve planes. No pointer needs more than `u64` alignment.
     #[allow(clippy::too_many_arguments)]
     #[target_feature(enable = "avx512f,avx512bw,avx512vl,vpclmulqdq")]
     pub(super) unsafe fn chi_lane_dots(
@@ -418,7 +466,7 @@ mod avx512 {
         let (mut i_lo, mut i_hi) = (_mm512_setzero_si512(), _mm512_setzero_si512());
         let (mut e_lo, mut e_hi) = (_mm512_setzero_si512(), _mm512_setzero_si512());
         let main = width & !3;
-        // SAFETY: `j + 4 <= main <= width`; slice lengths verified by caller.
+        // SAFETY: `j + 4 <= main <= width`, and the caller bounds `width` by every plane.
         unsafe {
             for j in (0..main).step_by(4) {
                 let w = load4(weights, j, interleave);
@@ -474,10 +522,13 @@ mod avx512 {
 mod avx2_vpclmul {
     use super::*;
 
+    /// # Safety
+    /// The CPU must support AVX2 and VPCLMULQDQ. Both planes must
+    /// hold `j + 2` words.
     #[inline]
     #[target_feature(enable = "avx2,vpclmulqdq")]
     unsafe fn load2(slices: (&[u64], &[u64]), j: usize) -> __m256i {
-        // SAFETY: Caller ensures `j + 2 <= slices.{0,1}.len()`.
+        // SAFETY: the caller bounds `j + 2` by both planes; the loads are unaligned.
         unsafe {
             let lo = _mm_loadu_si128(slices.0.as_ptr().add(j).cast());
             let hi = _mm_loadu_si128(slices.1.as_ptr().add(j).cast());
@@ -485,10 +536,13 @@ mod avx2_vpclmul {
         }
     }
 
+    /// # Safety
+    /// The CPU must support AVX2 and VPCLMULQDQ. Both planes must
+    /// hold `j + 2` words.
     #[inline]
     #[target_feature(enable = "avx2,vpclmulqdq")]
     unsafe fn store2(dst: (&mut [u64], &mut [u64]), j: usize, v: __m256i) {
-        // SAFETY: Caller ensures `j + 2 <= dst.{0,1}.len()`.
+        // SAFETY: the caller bounds `j + 2` by both planes; the stores are unaligned.
         unsafe {
             let a = _mm256_extracti128_si256::<0>(v);
             let b = _mm256_extracti128_si256::<1>(v);
@@ -497,6 +551,8 @@ mod avx2_vpclmul {
         }
     }
 
+    /// # Safety
+    /// The CPU must support AVX2 and VPCLMULQDQ.
     #[inline]
     #[target_feature(enable = "avx2,vpclmulqdq")]
     unsafe fn mul2_wide(a: __m256i, b: __m256i) -> (__m256i, __m256i) {
@@ -510,6 +566,8 @@ mod avx2_vpclmul {
         (lo, hi)
     }
 
+    /// # Safety
+    /// The CPU must support AVX2 and VPCLMULQDQ.
     #[inline]
     #[target_feature(enable = "avx2,vpclmulqdq")]
     unsafe fn reduce2(lo: __m256i, hi: __m256i, poly: __m256i) -> __m256i {
@@ -520,6 +578,8 @@ mod avx2_vpclmul {
         _mm256_xor_si256(lo_p, t0)
     }
 
+    /// # Safety
+    /// The CPU must support AVX2 and VPCLMULQDQ.
     #[inline]
     #[target_feature(enable = "avx2,vpclmulqdq")]
     unsafe fn mul2(a: __m256i, b: __m256i, poly: __m256i) -> __m256i {
@@ -527,6 +587,8 @@ mod avx2_vpclmul {
         reduce2(lo, hi, poly)
     }
 
+    /// # Safety
+    /// The CPU must support AVX2 and VPCLMULQDQ.
     #[inline]
     #[target_feature(enable = "avx2,vpclmulqdq")]
     unsafe fn hxor_ymm(v: __m256i) -> u128 {
@@ -538,6 +600,9 @@ mod avx2_vpclmul {
         unsafe { core::mem::transmute::<__m128i, u128>(x128) }
     }
 
+    /// # Safety
+    /// The CPU must support AVX2 and VPCLMULQDQ. `len` must be at most the
+    /// length of each of the six planes. No pointer needs more than `u64` alignment.
     #[target_feature(enable = "avx2,vpclmulqdq")]
     pub(super) unsafe fn fold_row_planes(
         dst: (&mut [u64], &mut [u64]),
@@ -550,7 +615,7 @@ mod avx2_vpclmul {
         let ch = _mm256_set_m128i(ch128, ch128);
         let poly = _mm256_set1_epi64x(GF128_POLY);
         let main = len & !1;
-        // SAFETY: `j + 2 <= main <= len`.
+        // SAFETY: `j + 2 <= main <= len`, and the caller bounds `len` by every plane.
         unsafe {
             for j in (0..main).step_by(2) {
                 let l = load2(lo, j);
@@ -570,6 +635,9 @@ mod avx2_vpclmul {
         }
     }
 
+    /// # Safety
+    /// The CPU must support AVX2 and VPCLMULQDQ. `width` must be at most the
+    /// length of each of the twelve planes. No pointer needs more than `u64` alignment.
     #[allow(clippy::too_many_arguments)]
     #[target_feature(enable = "avx2,vpclmulqdq")]
     pub(super) unsafe fn chi_lane_dots(
@@ -593,7 +661,7 @@ mod avx2_vpclmul {
         let (mut i_lo, mut i_hi) = (_mm256_setzero_si256(), _mm256_setzero_si256());
         let (mut e_lo, mut e_hi) = (_mm256_setzero_si256(), _mm256_setzero_si256());
         let main = width & !1;
-        // SAFETY: `j + 2 <= main <= width`.
+        // SAFETY: `j + 2 <= main <= width`, and the caller bounds `width` by every plane.
         unsafe {
             for j in (0..main).step_by(2) {
                 let w = load2(weights, j);
@@ -649,6 +717,8 @@ mod avx2_vpclmul {
 mod pclmul {
     use super::*;
 
+    /// # Safety
+    /// The CPU must support PCLMULQDQ.
     #[inline]
     #[target_feature(enable = "pclmulqdq")]
     unsafe fn mul1_wide(a: __m128i, b: __m128i) -> (__m128i, __m128i) {
@@ -662,6 +732,8 @@ mod pclmul {
         (lo, hi)
     }
 
+    /// # Safety
+    /// The CPU must support PCLMULQDQ.
     #[inline]
     #[target_feature(enable = "pclmulqdq")]
     unsafe fn reduce1(lo: __m128i, hi: __m128i, poly: __m128i) -> __m128i {
@@ -672,6 +744,8 @@ mod pclmul {
         _mm_xor_si128(lo_p, t0)
     }
 
+    /// # Safety
+    /// The CPU must support PCLMULQDQ.
     #[inline]
     #[target_feature(enable = "pclmulqdq")]
     unsafe fn mul1(a: __m128i, b: __m128i, poly: __m128i) -> __m128i {
@@ -679,6 +753,8 @@ mod pclmul {
         reduce1(lo, hi, poly)
     }
 
+    /// # Safety
+    /// The CPU must support PCLMULQDQ.
     #[inline]
     #[target_feature(enable = "pclmulqdq")]
     unsafe fn to_u128(v: __m128i) -> u128 {
@@ -686,6 +762,9 @@ mod pclmul {
         unsafe { core::mem::transmute::<__m128i, u128>(v) }
     }
 
+    /// # Safety
+    /// The CPU must support PCLMULQDQ. `len` must be at most the
+    /// length of each of the six planes. The accesses are checked.
     #[target_feature(enable = "pclmulqdq")]
     pub(super) unsafe fn fold_row_planes(
         dst: (&mut [u64], &mut [u64]),
@@ -706,6 +785,9 @@ mod pclmul {
         }
     }
 
+    /// # Safety
+    /// The CPU must support PCLMULQDQ. `width` must be at most the
+    /// length of each of the twelve planes. The accesses are checked.
     #[allow(clippy::too_many_arguments)]
     #[target_feature(enable = "pclmulqdq")]
     pub(super) unsafe fn chi_lane_dots(
