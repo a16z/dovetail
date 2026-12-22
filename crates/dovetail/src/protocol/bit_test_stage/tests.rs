@@ -1,4 +1,4 @@
-use super::prover_state::{contract_residue_slice, ResidueTieProver};
+use super::prover_state::{contract_residue_slices, ResidueTieProver};
 use super::verifier::{at_least, filler_weight};
 use super::*;
 use crate::bit_table::{
@@ -552,19 +552,29 @@ fn residue_tie_block_sum_matches_reference_at_exact_worst_case() {
                 })
             })
             .collect();
-        let got = contract_residue_slice(&s_words, &per_rec_limbs);
         let want = contract_residue_slice_reference(&s_words, &per_rec);
-        assert_eq!(got, want);
+        check_equal_slices(&s_words, &per_rec_limbs, want);
     }
 
     // Case B: exact all-four-limbs worst case (every limb == 2^32 - 1, every x == 2^23 - 1)
     // over 128 records (two full 64-record blocks).
     let limbs_exact_max = vec![[[u32::MAX; 4]; DEGREE]; records];
-    let got_exact = contract_residue_slice(&s_words, &limbs_exact_max);
     let blk_sum = u128::from(row18_bound);
     let tot_limb = 2 * blk_sum;
     let want_coord = Fp::from_u128(tot_limb + (tot_limb << 32));
-    assert_eq!(got_exact, Ext2::new(want_coord, want_coord));
+    check_equal_slices(
+        &s_words,
+        &limbs_exact_max,
+        Ext2::new(want_coord, want_coord),
+    );
+}
+
+/// Contract the slice alone and as a group of four copies, the two shapes the prover uses.
+fn check_equal_slices(slice: &[u64], per_rec_limbs: &[[[u32; 4]; DEGREE]], want: Ext2) {
+    let alone: [Ext2; 1] = contract_residue_slices(slice, slice.len(), per_rec_limbs);
+    assert_eq!(alone, [want]);
+    let group: [Ext2; 4] = contract_residue_slices(&slice.repeat(4), slice.len(), per_rec_limbs);
+    assert_eq!(group, [want; 4]);
 }
 
 #[test]
@@ -591,18 +601,20 @@ fn check_contraction<P: ParamSet>() {
     let beta_res: [Ext2; DEGREE] =
         core::array::from_fn(|_| Ext2::new(Fp::from_u64(next_u64()), Fp::from_u64(next_u64())));
 
-    // Build 3 live slices: all-zero, all-ones on bits 0..138, and pseudo-random.
+    // Seven live slices cover one group of four and a remainder of three: all-zero,
+    // all-ones on bits 0..138, then pseudo-random slices that differ from each other.
+    const SLICES: usize = 7;
+    assert!(SLICES <= layout.live_slices);
     let slice_words = records * RECORD_WORDS;
-    let mut words = vec![0_u64; 3 * slice_words];
+    let mut words = vec![0_u64; SLICES * slice_words];
     for rec in 0..records {
         let off1 = slice_words + rec * RECORD_WORDS;
         words[off1] = u64::MAX;
         words[off1 + 1] = u64::MAX;
         words[off1 + 2] = 0x3ff;
-        let off2 = 2 * slice_words + rec * RECORD_WORDS;
-        words[off2] = next_u64();
-        words[off2 + 1] = next_u64();
-        words[off2 + 2] = next_u64();
+    }
+    for word in &mut words[2 * slice_words..] {
+        *word = next_u64();
     }
 
     let prover = ResidueTieProver::new(layout, records, &words, &eq_r_rec, &beta_res);
@@ -619,7 +631,7 @@ fn check_contraction<P: ParamSet>() {
             })
         })
         .collect();
-    for s in 0..3 {
+    for s in 0..SLICES {
         let want = contract_residue_slice_reference(
             &words[s * slice_words..(s + 1) * slice_words],
             &per_rec,
