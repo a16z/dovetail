@@ -15,6 +15,7 @@
 //! 300 MiB at 65,536 ML-DSA-44 and 600 MiB at 65,536 ML-DSA-65/87) in exchange for
 //! cutting `Skip` and `Tables` work across both ARM and x86.
 
+use crate::basis::{Element, PowerBasis};
 use crate::primitives::field::gf2_64::mul_wide;
 use crate::primitives::field::{F, FIELD_BITS, FIELD_WORDS, WORD_BITS};
 use crate::primitives::multilinear::{eq_table, poly_eval};
@@ -23,7 +24,6 @@ use crate::transcript::{Draw, RoundForm};
 
 use crate::keccak::{along, linear_transpose, BITS, LOCAL_VARS};
 use crate::kernels::{GROUP, PACKS, SKIP};
-use crate::power::{set, Element, PowerField};
 use crate::protocol::{chi_weights, mu_at, Claim};
 use crate::rmfe::PROD_BITS;
 use crate::witness::BLOCK_WORDS;
@@ -401,6 +401,14 @@ struct Round {
     tiles: Vec<([u64; FACTOR_WORDS], [u64; FACTOR_WORDS])>,
 }
 
+/// Store entry `j` of a row laid out by word: word `k` at `k * width + j`.
+#[inline(always)]
+fn set(row: &mut [u64], width: usize, j: usize, value: &[u64; FIELD_WORDS]) {
+    for k in 0..FIELD_WORDS {
+        row[k * width + j] = value[k];
+    }
+}
+
 impl Round {
     fn new(claim: &Claim, s: F, kappa: F) -> Self {
         let (mut weights, mut constant) = (vec![0u64; ROW], vec![0u64; ROW]);
@@ -755,13 +763,13 @@ pub fn prove_layer(
     ps.add_scalars(&product);
     let s = ps.sample_at(Draw::ProductPoint);
     let kappa = mu_at(s).iter().copied().sum::<F>();
-    let field = PowerField::new(s).ok_or(crate::ProveError::SubfieldChallenge)?;
+    let basis = PowerBasis::new(s).ok_or(crate::ProveError::SubfieldChallenge)?;
 
     // The packs of a group, from sums of bit-level products. Each pack's sum is already folded
     // over all four groups of a block.
     let binary: [F; GROUP] = std::array::from_fn(|q| poly_eval(&per_group[q], s));
     let mut sums =
-        tracing::info_span!("Skip").in_scope(|| Isa::skip_sums(layer, claim, &field, s, &binary));
+        tracing::info_span!("Skip").in_scope(|| Isa::skip_sums(layer, claim, &basis, s, &binary));
     let mut scale = F::ONE;
     let mut value = poly_eval(&product, s);
     let mut point = Vec::with_capacity(claim.point.len());

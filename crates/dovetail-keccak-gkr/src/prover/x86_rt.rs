@@ -11,13 +11,12 @@ use super::{
     DIGIT_BITS, GROUP_PAYLOAD_BITS, GROUP_PAYLOAD_WORDS, PAYLOADS, PRODUCT_STORAGE_BITS,
     SKIP_SUM_WORDS,
 };
-use crate::basis::{carry, PolyEval};
+use crate::basis::{carry, Element, PolyEval, PowerBasis};
 use crate::kernels::x86_rt::{self as rt, Level};
 use crate::kernels::{
     extend, mixed_points, mixed_slot, SkipAcc, GROUP, GROUPS_PER_BLOCK, MIXED, MIXED_PADDED, PACKS,
     SKIP, TERNARY,
 };
-use crate::power::{Element, PowerField};
 use crate::primitives::field::{Unreduced, F, FIELD_BITS, FIELD_WORDS, WORD_BITS};
 use crate::primitives::multilinear::eq_table;
 use crate::protocol::Claim;
@@ -38,11 +37,11 @@ impl Isa {
     pub(super) fn skip_sums(
         layer: &Layer<'_>,
         claim: &Claim,
-        field: &PowerField,
+        basis: &PowerBasis,
         s: F,
         binary: &[F; GROUP],
     ) -> Vec<F> {
-        skip_sums_at(layer, claim, field, s, binary, rt::level())
+        skip_sums_at(layer, claim, basis, s, binary, rt::level())
     }
 }
 
@@ -245,19 +244,19 @@ fn pack_products_at(layer: &Layer<'_>, claim: &Claim, level: Level) -> Vec<[F; P
 fn skip_sums_at(
     layer: &Layer<'_>,
     claim: &Claim,
-    field: &PowerField,
+    basis: &PowerBasis,
     s: F,
     binary: &[F; GROUP],
     level: Level,
 ) -> Vec<F> {
     assert!(level.supported(), "level {} on this CPU", level.name());
     if level == Level::Portable {
-        return layer.skip_sums(claim, field, s, binary);
+        return layer.skip_sums(claim, basis, s, binary);
     }
-    let weights: Vec<Element> = claim.weights.iter().map(|&w| field.encode(w)).collect();
+    let weights: Vec<Element> = claim.weights.iter().map(|&w| basis.to_poly(w)).collect();
     let groups: Vec<Element> = eq_table(&claim.point[SKIP..])
         .iter()
-        .map(|&e| field.encode(e))
+        .map(|&e| basis.to_poly(e))
         .collect();
     let avx2_vpclmul = level == Level::Avx2 && std::arch::is_x86_feature_detected!("vpclmulqdq");
     let mixed = crate::parallel::map_reduce_with_state(
@@ -353,10 +352,10 @@ mod tests {
                 weights: rng.ext_vec(BITS),
             };
             let s = rng.ext();
-            let field = PowerField::new(s).unwrap();
+            let basis = PowerBasis::new(s).unwrap();
             let binary: [F; GROUP] = std::array::from_fn(|_| rng.ext());
             let products = layer.pack_products(&claim);
-            let sums = layer.skip_sums(&claim, &field, s, &binary);
+            let sums = layer.skip_sums(&claim, &basis, s, &binary);
             assert!(products.iter().flatten().any(|&x| x != F::ZERO));
             assert!(sums.iter().any(|&x| x != F::ZERO));
             for level in Level::ALL.into_iter().skip(1) {
@@ -370,7 +369,7 @@ mod tests {
                     level.name()
                 );
                 assert!(
-                    skip_sums_at(&layer, &claim, &field, s, &binary, level) == sums,
+                    skip_sums_at(&layer, &claim, &basis, s, &binary, level) == sums,
                     "skip sums of {count} blocks at {}",
                     level.name()
                 );
@@ -401,10 +400,10 @@ mod tests {
                 weights: rng.ext_vec(BITS),
             };
             let s = rng.ext();
-            let field = PowerField::new(s).unwrap();
+            let basis = PowerBasis::new(s).unwrap();
             let binary: [F; GROUP] = std::array::from_fn(|_| rng.ext());
             let products = layer.pack_products(&claim);
-            let sums = layer.skip_sums(&claim, &field, s, &binary);
+            let sums = layer.skip_sums(&claim, &basis, s, &binary);
             assert_eq!(products, vec![[F::ZERO; PROD_BITS]; GROUP]);
             let mut expected = vec![F::ZERO; TERNARY];
             for (q, &value) in binary.iter().enumerate() {
@@ -422,7 +421,7 @@ mod tests {
                     level.name()
                 );
                 assert!(
-                    skip_sums_at(&layer, &claim, &field, s, &binary, level) == sums,
+                    skip_sums_at(&layer, &claim, &basis, s, &binary, level) == sums,
                     "skip sums of {count} zero blocks at {}",
                     level.name()
                 );
@@ -456,15 +455,15 @@ mod tests {
             weights: rng.ext_vec(BITS),
         };
         let s = rng.ext();
-        let field = PowerField::new(s).unwrap();
+        let basis = PowerBasis::new(s).unwrap();
         let binary: [F; GROUP] = std::array::from_fn(|_| rng.ext());
         assert_eq!(
             Isa::pack_products(&layer, &claim),
             layer.pack_products(&claim)
         );
         assert_eq!(
-            Isa::skip_sums(&layer, &claim, &field, s, &binary),
-            layer.skip_sums(&claim, &field, s, &binary)
+            Isa::skip_sums(&layer, &claim, &basis, s, &binary),
+            layer.skip_sums(&claim, &basis, s, &binary)
         );
     }
 }

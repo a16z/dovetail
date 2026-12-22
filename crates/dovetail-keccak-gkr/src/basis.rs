@@ -8,6 +8,9 @@
 
 use crate::primitives::field::{F, FIELD_BITS, FIELD_WORDS};
 
+/// The coefficients of an element on `1, s, ..., s^127`.
+pub type Element = [u64; FIELD_WORDS];
+
 fn bits(a: F) -> [u64; FIELD_WORDS] {
     [a.c0, a.c1]
 }
@@ -71,7 +74,7 @@ impl PowerBasis {
         Some(Self { tables })
     }
 
-    pub fn to_poly(&self, a: F) -> [u64; FIELD_WORDS] {
+    pub fn to_poly(&self, a: F) -> Element {
         let a = bits(a);
         let mut p = [0u64; FIELD_WORDS];
         for (k, table) in self.tables.iter().enumerate() {
@@ -134,20 +137,22 @@ mod tests {
     #[test]
     fn power_basis_round_trips_and_products_are_carryless() {
         let mut rng = Rng::new(11);
-        let s = rng.ext();
-        let basis = PowerBasis::new(s).expect("a generic element");
-        let eval = PolyEval::new(s, 40);
-        for _ in 0..50 {
-            let (a, b) = (rng.ext(), rng.next_u64());
-            let pa = basis.to_poly(a);
-            assert_eq!(eval.eval(&[pa[0], pa[1], 0, 0, 0]), a);
-            let acc: [u128; FIELD_WORDS] = std::array::from_fn(|k| mul_wide(pa[k], b));
-            let product: [u64; 3] = carry(&acc);
-            let pb = eval.eval(&[b, 0, 0, 0, 0]);
-            assert_eq!(
-                eval.eval(&[product[0], product[1], product[2], 0, 0]),
-                a * pb
-            );
+        for _ in 0..5 {
+            let s = rng.ext();
+            let basis = PowerBasis::new(s).expect("a generic element");
+            let eval = PolyEval::new(s, 40);
+            for _ in 0..50 {
+                let (a, b) = (rng.ext(), rng.next_u64());
+                let pa = basis.to_poly(a);
+                assert_eq!(eval.eval(&[pa[0], pa[1], 0, 0, 0]), a);
+                let acc: [u128; FIELD_WORDS] = std::array::from_fn(|k| mul_wide(pa[k], b));
+                let product: [u64; 3] = carry(&acc);
+                let pb = eval.eval(&[b, 0, 0, 0, 0]);
+                assert_eq!(
+                    eval.eval(&[product[0], product[1], product[2], 0, 0]),
+                    a * pb
+                );
+            }
         }
         assert!(PowerBasis::new(F::ONE).is_none());
     }

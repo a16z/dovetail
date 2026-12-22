@@ -98,8 +98,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 The layer kernels, reverse multiplication-friendly embedding, prover, and
 verifier equations in `crates/dovetail-keccak-gkr` (`src/lib.rs`, `src/basis.rs`,
 `src/keccak.rs`, `src/kernels.rs`, `src/kernels/neon.rs`, `src/open.rs`,
-`src/power.rs`, `src/power/tests.rs`, `src/protocol.rs`, `src/prover.rs`,
-`src/prover/aarch64_rows.rs`, `src/prover/bit_passes.rs`, `src/rmfe.rs`, `src/verify.rs`, and
+`src/protocol.rs`, `src/prover.rs`, `src/prover/aarch64_rows.rs`,
+`src/prover/bit_passes.rs`, `src/rmfe.rs`, `src/verify.rs`, and
 `src/witness.rs`) are adapted from `leanEthereum/leanVM` (`crates/keccak_gkr`
 and its verifier) at commit `5bd58de304ed6b4525a59ebdcee6a79f19d83dff`, with
 selected changes through commit `dd51f0f5e29461b1ea43f79d8e4bb079265b5ddc`

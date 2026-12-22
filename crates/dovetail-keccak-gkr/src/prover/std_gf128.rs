@@ -1,8 +1,8 @@
 //! Standard-basis `GF(2^128) = GF(2)[x] / (x^128 + x^7 + x^2 + x + 1)` row kernels
 //! for Keccak GKR `Tables` and `Tail` rounds (`SKIP = 3`, `GROUP = 8`, `GROUPS_PER_BLOCK = 4`).
 //!
-//! Uses carry-less multiply against `0x87` (`1 + x + x^2 + x^7`) for 2-`clmul`/element
-//! reduction (3x fewer carry-less multiplies than dense `PowerField` Barrett reduction):
+//! Reduction folds the high half with carry-less multiplies by `0x87` (`1 + x + x^2 + x^7`),
+//! two per element:
 //! - `AArch64`: 2-wide NEON `pmull` + 32 KiB L1-tiled `veor3q_u64` table folding.
 //! - `x86_64`: 4-wide AVX-512 `vpclmulqdq` + `vpternlogq`, 2-wide AVX2 `vpclmulqdq`,
 //!   1-wide PCLMUL `0x87`, and 16 KiB L1-tiled `Tables` folding (fits Zen 4's 32 KiB L1D).

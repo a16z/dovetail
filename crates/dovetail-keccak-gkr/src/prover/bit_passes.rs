@@ -7,12 +7,11 @@ use super::{
     DIGIT_BITS, GROUP_PAYLOAD_BITS, GROUP_PAYLOAD_WORDS, PAYLOADS, PRODUCT_STORAGE_BITS,
     SKIP_SUM_WORDS,
 };
-use crate::basis::{carry, PolyEval};
+use crate::basis::{carry, Element, PolyEval, PowerBasis};
 use crate::kernels::{
     embed, embed_extend, mixed_points, mixed_slot, products, skip_row, SkipAcc, GROUP,
     GROUPS_PER_BLOCK, MIXED, MIXED_PADDED, PACKS, SKIP, TERNARY,
 };
-use crate::power::{Element, PowerField};
 use crate::primitives::field::{Unreduced, F, FIELD_BITS, FIELD_WORDS, WORD_BITS};
 use crate::primitives::multilinear::eq_table;
 use crate::protocol::Claim;
@@ -102,14 +101,14 @@ impl Layer<'_> {
     pub(super) fn skip_sums(
         &self,
         claim: &Claim,
-        field: &PowerField,
+        basis: &PowerBasis,
         s: F,
         binary: &[F; GROUP],
     ) -> Vec<F> {
-        let weights: Vec<Element> = claim.weights.iter().map(|&w| field.encode(w)).collect();
+        let weights: Vec<Element> = claim.weights.iter().map(|&w| basis.to_poly(w)).collect();
         let groups: Vec<Element> = eq_table(&claim.point[SKIP..])
             .iter()
-            .map(|&e| field.encode(e))
+            .map(|&e| basis.to_poly(e))
             .collect();
         let mixed = crate::parallel::map_reduce_with_state(
             self.n_tasks(),
