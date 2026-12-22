@@ -136,54 +136,28 @@ pub fn expand_matrices_with_usage(
     result
 }
 
+/// Complete the two entries whose first five blocks gave `filled`
+/// coefficients: `overflow` holds the states of those fifth blocks. Returns
+/// the blocks that each entry consumed.
 #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
 fn finish_sha3_inreg_pair_refill(
     token: dovetail_keccak::Sha3Token,
     overflow: &mut dovetail_keccak::InterleavedStatePair,
     mut filled: [usize; 2],
-    e0_slice: &mut Coefficients,
-    e1_slice: &mut Coefficients,
+    entries: &mut [&mut Coefficients; 2],
 ) -> [usize; 2] {
-    use crate::bounded::MATRIX_BLOCKS_PER_ENTRY;
-
-    let mut lane_bytes = [0_u8; 168];
-    let consume_lane = |ov: &dovetail_keccak::InterleavedStatePair,
-                        lane: usize,
-                        buf: &mut [u8; 168],
-                        poly: &mut Coefficients,
-                        mut count: usize|
-     -> usize {
-        for w in 0..21 {
-            buf[8 * w..8 * w + 8].copy_from_slice(&ov.0[2 * w + lane].to_le_bytes());
-        }
-        let mut off = 0;
-        while off < 168 && count < RING_DEGREE {
-            let cand = u32::from(buf[off])
-                | (u32::from(buf[off + 1]) << 8)
-                | ((u32::from(buf[off + 2]) & 0x7f) << 16);
-            if cand < crate::params::Q {
-                poly[count] = cand as i32;
-                count += 1;
-            }
-            off += 3;
-        }
-        count
-    };
-
-    let mut b0 = MATRIX_BLOCKS_PER_ENTRY;
-    let mut b1 = MATRIX_BLOCKS_PER_ENTRY;
-    while filled[0] < RING_DEGREE || filled[1] < RING_DEGREE {
+    let mut blocks = [crate::bounded::MATRIX_BLOCKS_PER_ENTRY; 2];
+    while filled.iter().any(|&filled| filled < RING_DEGREE) {
         token.permute_pair_interleaved(overflow);
-        if filled[0] < RING_DEGREE {
-            b0 += 1;
-            filled[0] = consume_lane(overflow, 0, &mut lane_bytes, e0_slice, filled[0]);
-        }
-        if filled[1] < RING_DEGREE {
-            b1 += 1;
-            filled[1] = consume_lane(overflow, 1, &mut lane_bytes, e1_slice, filled[1]);
+        for lane in 0..2 {
+            if filled[lane] < RING_DEGREE {
+                let block = core::array::from_fn(|word| overflow.0[2 * word + lane]);
+                append_ntt_words(entries[lane], &mut filled[lane], &block);
+                blocks[lane] += 1;
+            }
         }
     }
-    [b0, b1]
+    blocks
 }
 
 #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
@@ -211,26 +185,23 @@ fn expand_matrices_with_usage_sha3_inreg(
         let seed_words: [u64; 4] = core::array::from_fn(|i| {
             u64::from_le_bytes(seed[8 * i..8 * i + 8].try_into().expect("8-byte word"))
         });
-        for (pair, [e0_slice, e1_slice]) in
-            seed_entries.as_chunks_mut::<2>().0.iter_mut().enumerate()
-        {
+        for (pair, polys) in seed_entries.as_chunks_mut::<2>().0.iter_mut().enumerate() {
             let e0 = 2 * pair;
             let e1 = e0 + 1;
             let s0 =
                 (e0 % cols) as u64 | (((e0 / cols) as u64) << 8) | (u64::from(SHAKE_SUFFIX) << 16);
             let s1 =
                 (e1 % cols) as u64 | (((e1 / cols) as u64) << 8) | (u64::from(SHAKE_SUFFIX) << 16);
+            let [poly0, poly1] = &mut *polys;
             let filled = token.expand_pair_5blocks_inreg(
                 [&seed_words; 2],
                 [s0, s1],
-                e0_slice,
-                e1_slice,
+                poly0,
+                poly1,
                 &mut overflow,
             );
-            let [b0, b1] =
-                finish_sha3_inreg_pair_refill(token, &mut overflow, filled, e0_slice, e1_slice);
-            blocks[e0] = b0;
-            blocks[e1] = b1;
+            [blocks[e0], blocks[e1]] =
+                finish_sha3_inreg_pair_refill(token, &mut overflow, filled, polys);
         }
         results.push(MatrixUsage::new(blocks.iter().copied()));
     }

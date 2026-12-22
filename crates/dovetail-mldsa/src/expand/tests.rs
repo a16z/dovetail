@@ -492,6 +492,12 @@ fn batched_sampler_preserves_rejections_refills_and_full_outputs() {
     assert_eq!(filled, 256);
 }
 
+/// The bytes of the rate block that a sponge state holds.
+#[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+fn rate_block(state: &[u64; 25]) -> [u8; SHAKE128_RATE_BYTES] {
+    core::array::from_fn(|i| state[i / 8].to_le_bytes()[i % 8])
+}
+
 /// One rate block as the sponge state holds it.
 fn rate_words(block: &[u8; SHAKE128_RATE_BYTES]) -> [u64; RATE_WORDS] {
     std::array::from_fn(|word| {
@@ -654,7 +660,9 @@ fn sha3_inreg_expand_matches_scalar_including_independent_refill() {
             *self.0 = par[0];
         }
     }
-    let Some(token) = dovetail_keccak::Sha3Token::detect() else {
+    let Some(token) = crate::public::tests::require_or_skip_sha3(
+        "sha3_inreg_expand_matches_scalar_including_independent_refill",
+    ) else {
         return;
     };
     for set in ParameterSet::ALL {
@@ -705,39 +713,25 @@ fn sha3_inreg_expand_matches_scalar_including_independent_refill() {
         }
         let mut p0 = [7_i32; RING_DEGREE];
         let mut p1 = [9_i32; RING_DEGREE];
-        let mut want0 = p0;
-        let mut want1 = p1;
+        let mut want = [Poly { c: p0 }, Poly { c: p1 }];
 
         let got_blocks =
-            finish_sha3_inreg_pair_refill(token, &mut ov, filled_init, &mut p0, &mut p1);
+            finish_sha3_inreg_pair_refill(token, &mut ov, filled_init, &mut [&mut p0, &mut p1]);
         assert_eq!(got_blocks, expect_blocks);
 
-        // Reference per-lane Keccak-f[1600] via generic backend.
-        let mut f = filled_init;
-        let mut ref_states = [s0, s1];
-        while f[0] < RING_DEGREE || f[1] < RING_DEGREE {
-            for (lane, dst) in [(0, &mut want0), (1, &mut want1)] {
-                if f[lane] < RING_DEGREE {
-                    dovetail_keccak::with_backend(PermuteOne(&mut ref_states[lane]));
-                    let mut buf = [0_u8; 168];
-                    for w in 0..21 {
-                        buf[8 * w..8 * w + 8].copy_from_slice(&ref_states[lane][w].to_le_bytes());
-                    }
-                    let mut off = 0;
-                    while off < 168 && f[lane] < RING_DEGREE {
-                        let cand = u32::from(buf[off])
-                            | (u32::from(buf[off + 1]) << 8)
-                            | ((u32::from(buf[off + 2]) & 0x7f) << 16);
-                        if cand < crate::params::Q {
-                            dst[f[lane]] = cand as i32;
-                            f[lane] += 1;
-                        }
-                        off += 3;
-                    }
-                }
+        // The reference runs each lane alone: the generic backend permutes it
+        // and the walk over the bytes of the block parses it.
+        let mut filled = filled_init;
+        for ((state, poly), filled) in [&mut s0, &mut s1]
+            .into_iter()
+            .zip(&mut want)
+            .zip(&mut filled)
+        {
+            while *filled < RING_DEGREE {
+                dovetail_keccak::with_backend(PermuteOne(state));
+                append_ntt_block(poly, filled, &rate_block(state));
             }
         }
-        assert_eq!(p0, want0);
-        assert_eq!(p1, want1);
+        assert_eq!([p0, p1], want.map(|poly| poly.c));
     }
 }

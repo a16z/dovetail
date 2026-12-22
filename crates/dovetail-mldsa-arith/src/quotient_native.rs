@@ -25,11 +25,10 @@
 
 use crate::extension::{reduce55, scale_plane_slices, scaled_planes, sub_residues, Ext6, DEGREE};
 use crate::quotient_weights::{squeeze_residues, SampleError, SQUEEZE_BYTES};
-use dovetail_keccak::{Backend, BackendClosure};
 use dovetail_mldsa::hoisted::TransformedKey;
 use dovetail_mldsa::params::{Params, Q, RING_DEGREE};
 use dovetail_mldsa::primitives::{
-    expand_matrices_with_usage_on, freeze, ntt, pk_split, shift_left_d, unpack_t1, Coefficients,
+    expand_matrices_with_usage, freeze, ntt, pk_split, shift_left_d, unpack_t1, Coefficients,
 };
 use dovetail_mldsa::{Error, ParameterSet, Result};
 
@@ -249,154 +248,54 @@ fn pack_residues_poly(poly: &Coefficients, dst: &mut [u8]) {
 /// by `k` transformed `t1 * 2^13` polynomials per key), squeezing
 /// `EXPAND_BATCH_KEYS = 4` keys at a time and enforcing canonical key length
 /// and the bounded `ExpandA` matrix budget.
-#[allow(
-    clippy::items_after_statements,
-    reason = "the helper is declared where it is used"
-)]
-#[allow(clippy::too_many_lines)]
 pub fn expand_packed_keys_batch(set: ParameterSet, pks: &[&[u8]], dst: &mut [u8]) -> Result<()> {
     let params = set.params();
     let key_bytes = packed_key_bytes(set);
     assert_eq!(dst.len(), pks.len() * key_bytes, "packed key batch length");
 
-    #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
-    if dovetail_keccak::Sha3Token::detect().is_some() {
-        let cells = params.k() * params.l();
-        let mat_bytes = cells * PACKED_POLY_BYTES;
-        let mut scratch = vec![[0_i32; RING_DEGREE]; EXPAND_BATCH_KEYS * cells];
-        let mut seeds = [[0_u8; 32]; EXPAND_BATCH_KEYS];
-        let mut t1_poly = [0_i32; RING_DEGREE];
+    let cells = params.k() * params.l();
+    let mut scratch = vec![[0_i32; RING_DEGREE]; EXPAND_BATCH_KEYS * cells];
+    let mut seeds = [[0_u8; 32]; EXPAND_BATCH_KEYS];
+    let mut t1_poly = [0_i32; RING_DEGREE];
 
-        for (pk_chunk, out_chunk) in pks
-            .chunks(EXPAND_BATCH_KEYS)
-            .zip(dst.chunks_mut(EXPAND_BATCH_KEYS * key_bytes))
+    for (pk_chunk, out_chunk) in pks
+        .chunks(EXPAND_BATCH_KEYS)
+        .zip(dst.chunks_mut(EXPAND_BATCH_KEYS * key_bytes))
+    {
+        let count = pk_chunk.len();
+        for (seed, pk) in seeds.iter_mut().zip(pk_chunk) {
+            (*seed, _) = pk_split(params, pk)?;
+        }
+        let matrices = &mut scratch[..count * cells];
+        let mut entries: Vec<&mut Coefficients> = matrices.iter_mut().collect();
+        for verdict in expand_matrices_with_usage(params, &seeds[..count], &mut entries) {
+            verdict?;
+        }
+        for ((pk, matrix), key_dst) in pk_chunk
+            .iter()
+            .zip(matrices.chunks_exact(cells))
+            .zip(out_chunk.chunks_exact_mut(key_bytes))
         {
-            let count = pk_chunk.len();
-            for (idx, &pk) in pk_chunk.iter().enumerate() {
-                let (rho, _) = pk_split(params, pk)?;
-                seeds[idx] = rho;
-            }
-            let used_polys = &mut scratch[..count * cells];
-            let verdicts = {
-                let mut refs: Vec<&mut Coefficients> = used_polys.iter_mut().collect();
-                dovetail_mldsa::primitives::expand_matrices_with_usage(
-                    params,
-                    &seeds[..count],
-                    &mut refs,
-                )
-            };
-            for verdict in verdicts {
-                let _ = verdict?;
-            }
-            for (idx, (&pk, key_dst)) in pk_chunk
+            let (_, packed_t1) = pk_split(params, pk)?;
+            let (mat_dst, t1_dst) = key_dst.split_at_mut(cells * PACKED_POLY_BYTES);
+            for (poly, dst_poly) in matrix
                 .iter()
-                .zip(out_chunk.chunks_exact_mut(key_bytes))
-                .enumerate()
+                .zip(mat_dst.as_chunks_mut::<PACKED_POLY_BYTES>().0)
             {
-                let (mat_dst, t1_dst) = key_dst.split_at_mut(mat_bytes);
-                for (poly, dst_poly) in used_polys[idx * cells..(idx + 1) * cells]
-                    .iter()
-                    .zip(mat_dst.as_chunks_mut::<PACKED_POLY_BYTES>().0)
-                {
-                    pack_canonical_poly(poly, dst_poly);
-                }
-                let Ok((_, packed_t1)) = pk_split(params, pk) else {
-                    unreachable!("already validated pk_split above");
-                };
-                for (t1_chunk, dst_poly) in packed_t1
-                    .iter()
-                    .zip(t1_dst.as_chunks_mut::<PACKED_POLY_BYTES>().0)
-                {
-                    unpack_t1(t1_chunk, &mut t1_poly);
-                    shift_left_d(&mut t1_poly);
-                    ntt(&mut t1_poly);
-                    pack_residues_poly(&t1_poly, dst_poly);
-                }
+                pack_canonical_poly(poly, dst_poly);
+            }
+            for (t1_chunk, dst_poly) in packed_t1
+                .iter()
+                .zip(t1_dst.as_chunks_mut::<PACKED_POLY_BYTES>().0)
+            {
+                unpack_t1(t1_chunk, &mut t1_poly);
+                shift_left_d(&mut t1_poly);
+                ntt(&mut t1_poly);
+                pack_residues_poly(&t1_poly, dst_poly);
             }
         }
-        return Ok(());
     }
-
-    struct Run<'a> {
-        params: &'static Params,
-        pks: &'a [&'a [u8]],
-        dst: &'a mut [u8],
-        result: &'a mut Result<()>,
-    }
-
-    impl BackendClosure for Run<'_> {
-        fn call_once<B: Backend>(self) {
-            let cells = self.params.k() * self.params.l();
-            let mat_bytes = cells * PACKED_POLY_BYTES;
-            let key_bytes = (cells + self.params.k()) * PACKED_POLY_BYTES;
-            let mut scratch = vec![[0_i32; RING_DEGREE]; EXPAND_BATCH_KEYS * cells];
-            let mut seeds = [[0_u8; 32]; EXPAND_BATCH_KEYS];
-            let mut t1_poly = [0_i32; RING_DEGREE];
-
-            for (pk_chunk, out_chunk) in self
-                .pks
-                .chunks(EXPAND_BATCH_KEYS)
-                .zip(self.dst.chunks_mut(EXPAND_BATCH_KEYS * key_bytes))
-            {
-                let count = pk_chunk.len();
-                for (idx, &pk) in pk_chunk.iter().enumerate() {
-                    match pk_split(self.params, pk) {
-                        Ok((rho, _)) => seeds[idx] = rho,
-                        Err(err) => {
-                            *self.result = Err(err);
-                            return;
-                        }
-                    }
-                }
-                let used_polys = &mut scratch[..count * cells];
-                let verdicts = {
-                    let mut refs: Vec<&mut Coefficients> = used_polys.iter_mut().collect();
-                    expand_matrices_with_usage_on::<B>(self.params, &seeds[..count], &mut refs)
-                };
-                for verdict in verdicts {
-                    if let Err(err) = verdict {
-                        *self.result = Err(err);
-                        return;
-                    }
-                }
-                for (idx, (&pk, key_dst)) in pk_chunk
-                    .iter()
-                    .zip(out_chunk.chunks_exact_mut(key_bytes))
-                    .enumerate()
-                {
-                    let (mat_dst, t1_dst) = key_dst.split_at_mut(mat_bytes);
-                    for (poly, dst_poly) in used_polys[idx * cells..(idx + 1) * cells]
-                        .iter()
-                        .zip(mat_dst.as_chunks_mut::<PACKED_POLY_BYTES>().0)
-                    {
-                        pack_canonical_poly(poly, dst_poly);
-                    }
-                    let Ok((_, packed_t1)) = pk_split(self.params, pk) else {
-                        unreachable!("already validated pk_split above");
-                    };
-                    for (t1_chunk, dst_poly) in packed_t1
-                        .iter()
-                        .zip(t1_dst.as_chunks_mut::<PACKED_POLY_BYTES>().0)
-                    {
-                        unpack_t1(t1_chunk, &mut t1_poly);
-                        shift_left_d(&mut t1_poly);
-                        ntt(&mut t1_poly);
-                        pack_residues_poly(&t1_poly, dst_poly);
-                    }
-                }
-            }
-            *self.result = Ok(());
-        }
-    }
-
-    let mut result = Ok(());
-    dovetail_keccak::with_backend(Run {
-        params,
-        pks,
-        dst,
-        result: &mut result,
-    });
-    result
+    Ok(())
 }
 
 /// Pack an already-expanded [`TransformedKey`] (`A^` followed by `t1^`) into
