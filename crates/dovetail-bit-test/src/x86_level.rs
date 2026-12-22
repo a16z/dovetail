@@ -149,12 +149,19 @@ mod tests {
         }
     }
 
-    /// Report the kernels a test cannot run on this CPU. With
-    /// `DOVETAIL_REQUIRE_X86_LEVELS=1`, a missing kernel fails the test.
+    /// Report the kernels a test cannot run on this CPU. The message goes
+    /// straight to stderr, because libtest hides `eprintln!` output of tests
+    /// that pass. With `DOVETAIL_REQUIRE_X86_LEVELS=1`, a missing kernel fails
+    /// the test.
     pub(crate) fn check_required(kernels: &[(&str, bool)]) {
+        use std::io::Write as _;
         let missing: Vec<_> = kernels.iter().filter(|(_, runs)| !runs).collect();
         for (name, _) in &missing {
-            eprintln!("skipped: this CPU lacks the {name} kernels");
+            writeln!(
+                std::io::stderr(),
+                "skipped: this CPU lacks the {name} kernels"
+            )
+            .unwrap();
         }
         match std::env::var("DOVETAIL_REQUIRE_X86_LEVELS").as_deref() {
             Ok("1") => assert!(missing.is_empty(), "required kernels missing: {missing:?}"),

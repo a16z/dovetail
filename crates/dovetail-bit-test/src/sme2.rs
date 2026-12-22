@@ -80,6 +80,24 @@ pub(crate) fn with_worker_limit<T>(limit: usize, run: impl FnOnce() -> T) -> T {
     run()
 }
 
+/// Whether a test can run the BMOPA kernels on this machine. The skip message
+/// goes straight to stderr, because libtest hides `eprintln!` output of tests
+/// that pass. `DOVETAIL_REQUIRE_SME2=1` turns a skip into a failure.
+#[cfg(test)]
+pub(crate) fn available_or_skip(test: &str) -> bool {
+    use std::io::Write as _;
+    let available = supports_bmopa(sysctl_u32);
+    match std::env::var("DOVETAIL_REQUIRE_SME2").as_deref() {
+        Ok("1") => assert!(available, "{test}: this Mac lacks the SME2 BMOPA kernels"),
+        Ok("0") | Err(std::env::VarError::NotPresent) => {}
+        _ => panic!("DOVETAIL_REQUIRE_SME2 must be 0, 1 or unset"),
+    }
+    if !available {
+        writeln!(std::io::stderr(), "skipped {test}: no SME2 BMOPA kernels").unwrap();
+    }
+    available
+}
+
 fn capped_workers(limit: usize, tasks: usize) -> Option<usize> {
     if limit == 0 || tasks == 0 {
         return None;

@@ -370,3 +370,128 @@ pub(super) fn try_first_layer_sme2(
     }
     Some(Prefix::from_row_parts(rows, next, lo, hi, &kept))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn random(state: &mut u64) -> u64 {
+        *state = state.wrapping_add(0x9e37_79b9_7f4a_7c15);
+        let mut z = *state;
+        z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        z ^ (z >> 31)
+    }
+
+    /// Each output by definition: add the coefficients at the set bits.
+    fn model(c: &PackedCore, words: &[u64], next: usize) -> Vec<i64> {
+        let mut values = Vec::with_capacity(c.groups * c.output * next);
+        for g in 0..c.groups {
+            for o in 0..c.output {
+                let row: Vec<i64> = (0..c.radix).map(|a| c.at(g, o, 0, a).into()).collect();
+                for col in 0..next {
+                    let bit = |a: usize| {
+                        let word = words.get(col * (c.radix / 64) + a / 64).unwrap_or(&0);
+                        (word >> (a % 64)) & 1 == 1
+                    };
+                    values.push((0..c.radix).filter(|&a| bit(a)).map(|a| row[a]).sum());
+                }
+            }
+        }
+        values
+    }
+
+    fn check(c: &PackedCore, words: &[u64], live: usize, next: usize) {
+        let expected = model(c, words, next);
+        let lo = expected.iter().copied().min().unwrap();
+        let hi = expected.iter().copied().max().unwrap();
+        // The narrowest signed type that holds both extrema.
+        let kind = Prefix::from_integers(vec![lo, hi]).storage_kind();
+        for limit in [1, 3, usize::MAX] {
+            let actual = crate::sme2::with_worker_limit(limit, || {
+                try_first_layer_sme2(c, words, live, next)
+            })
+            .expect("a worker declined BMOPA: check thread SVL and SM/ZA state");
+            let case = format!(
+                "groups={} output={} radix={} live={live} next={next} limit={limit}",
+                c.groups, c.output, c.radix
+            );
+            assert_eq!(actual.len(), expected.len(), "{case}");
+            for (i, &value) in expected.iter().enumerate() {
+                let (row, col) = (i / next, i % next);
+                assert_eq!(actual.integer_at(i), value, "{case} row={row} col={col}");
+            }
+            // `Prefix` equality ignores the extrema and the storage width.
+            assert_eq!((actual.lo, actual.hi), (lo, hi), "{case}");
+            assert_eq!(actual.storage_kind(), kind, "{case}");
+        }
+    }
+
+    // Rows lie below, on and past one 64-row tile group, and sources below, on
+    // and past one 64-source batch. Some sources are dead: `next` exceeds the
+    // live blocks, or the live words end inside a block.
+    #[test]
+    fn sme2_projection_matches_the_bitwise_model() {
+        if !crate::sme2::available_or_skip("first-layer projection") {
+            return;
+        }
+        let mut state = 11;
+        for (groups, output) in [(1, 1), (3, 5), (1, 17), (1, 64), (1, 65), (4, 43)] {
+            for per in [1_usize, 2, 3, 8] {
+                let radix = 64 * per;
+                for (next, live_blocks) in
+                    [(1, 1), (8, 0), (17, 16), (64, 64), (128, 65), (129, 129)]
+                {
+                    for coefficients in 0..3 {
+                        let selectors = (0..groups * usize::div_ceil(output, 4) * radix)
+                            .map(|_| match coefficients {
+                                0 => 0,  // All four outputs are -1.
+                                1 => 80, // All four outputs are +1.
+                                _ => (random(&mut state) % 81) as u8,
+                            })
+                            .collect();
+                        let core = PackedCore {
+                            groups,
+                            output,
+                            input: 1,
+                            radix,
+                            selectors,
+                        };
+                        let live = live_blocks * per - usize::from(live_blocks > 0) * (per / 2);
+                        let words: Vec<u64> = (0..next * per)
+                            .map(|i| match (i < live, coefficients) {
+                                (false, _) => 0,
+                                (true, 2) => random(&mut state),
+                                (true, _) => u64::MAX,
+                            })
+                            .collect();
+                        check(&core, &words, live, next);
+                    }
+                }
+            }
+        }
+    }
+
+    // Whole batches of zero sources are omitted from the parts, but still
+    // bound the extrema.
+    #[test]
+    fn sme2_projection_counts_zero_batches_in_the_extrema() {
+        if !crate::sme2::available_or_skip("first-layer projection with zero batches") {
+            return;
+        }
+        let (radix, next) = (128, 200);
+        for (selector, zero_batch) in [(0, 0), (80, 1), (80, 3)] {
+            let core = PackedCore {
+                groups: 1,
+                output: 65,
+                input: 1,
+                radix,
+                selectors: vec![selector; 17 * radix],
+            };
+            let words: Vec<u64> = (0..2 * next)
+                .map(|i| if i / 128 == zero_batch { 0 } else { u64::MAX })
+                .collect();
+            check(&core, &words, words.len(), next);
+        }
+    }
+}
