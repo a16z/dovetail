@@ -11,9 +11,9 @@ use std::arch::x86_64::{
     _mm256_storeu_si256, _mm256_sub_epi32, _mm512_add_epi32, _mm512_add_epi64, _mm512_and_si512,
     _mm512_castsi512_si256, _mm512_cvtepi64_epi32, _mm512_cvtepu32_epi64,
     _mm512_extracti64x4_epi64, _mm512_loadu_si512, _mm512_min_epu32, _mm512_mul_epu32,
-    _mm512_set1_epi32, _mm512_set1_epi64, _mm512_setzero_si512, _mm512_srli_epi64,
-    _mm512_storeu_si512, _mm512_sub_epi32, _mm512_sub_epi64, _mm_add_epi64, _mm_cvtsi128_si64,
-    _mm_unpackhi_epi64,
+    _mm512_or_si512, _mm512_set1_epi32, _mm512_set1_epi64, _mm512_setzero_si512, _mm512_slli_epi64,
+    _mm512_srli_epi64, _mm512_storeu_si512, _mm512_sub_epi32, _mm512_sub_epi64, _mm_add_epi64,
+    _mm_cvtsi128_si64, _mm_unpackhi_epi64,
 };
 
 const W: usize = 8;
@@ -32,10 +32,11 @@ unsafe fn store8(ptr: *mut u32, v: __m256i) {
     unsafe { _mm256_storeu_si256(ptr.cast(), v) }
 }
 
-/// Vectorized `reduce55` on 8 `u64` lanes (each `< 2^55`), returning 8 canonical `u32`s `< Q`.
+/// `reduce55` up to its last two subtractions of `Q`, on 8 `u64` lanes that are
+/// each below `2^55`. Every result is below `3 Q`.
 #[inline]
 #[target_feature(enable = "avx512f,avx512bw,avx512dq,avx512vl")]
-fn reduce55_8(x: __m512i) -> __m256i {
+fn partly_reduce55_8(x: __m512i) -> __m512i {
     let high = _mm512_srli_epi64::<23>(x);
     let low = _mm512_and_si512(x, _mm512_set1_epi64(0x7f_ffff));
     let f = _mm512_add_epi64(_mm512_mul_epu32(high, _mm512_set1_epi64(8191)), low);
@@ -44,7 +45,26 @@ fn reduce55_8(x: __m512i) -> __m256i {
         f_hi,
         _mm512_set1_epi64(BARRETT.cast_signed()),
     ));
-    let rem = _mm512_sub_epi64(f, _mm512_mul_epu32(est, _mm512_set1_epi64(i64::from(Q))));
+    _mm512_sub_epi64(f, _mm512_mul_epu32(est, _mm512_set1_epi64(i64::from(Q))))
+}
+
+/// The 16 residues of the sums that `even` holds for the even lanes of the
+/// result and `odd` for its odd lanes. Every sum is below `2^55`.
+#[inline]
+#[target_feature(enable = "avx512f,avx512bw,avx512dq,avx512vl")]
+fn reduce55_halves(even: __m512i, odd: __m512i) -> __m512i {
+    let odd = _mm512_slli_epi64::<32>(partly_reduce55_8(odd));
+    let r0 = _mm512_or_si512(partly_reduce55_8(even), odd);
+    let vq = _mm512_set1_epi32(Q as i32);
+    let r1 = _mm512_min_epu32(r0, _mm512_sub_epi32(r0, vq));
+    _mm512_min_epu32(r1, _mm512_sub_epi32(r1, vq))
+}
+
+/// Vectorized `reduce55` on 8 `u64` lanes (each `< 2^55`), returning 8 canonical `u32`s `< Q`.
+#[inline]
+#[target_feature(enable = "avx512f,avx512bw,avx512dq,avx512vl")]
+fn reduce55_8(x: __m512i) -> __m256i {
+    let rem = partly_reduce55_8(x);
     let r0 = _mm512_cvtepi64_epi32(rem);
     let vq = _mm256_set1_epi32(Q as i32);
     let r1 = _mm256_min_epu32(r0, _mm256_sub_epi32(r0, vq));
@@ -723,30 +743,35 @@ pub(in crate::extension) fn fold_block_wide(
     dst: &mut [&mut [u32]; DEGREE],
 ) {
     let mut raw = [[0_u32; RING_DEGREE]; DEGREE];
-    let vq256 = _mm256_set1_epi32(Q as i32);
+    let vq = _mm512_set1_epi32(Q as i32);
     for (k, out) in raw.iter_mut().enumerate() {
         let weights: [[&[u32; RING_DEGREE]; MODULE_K]; WIDE_FOLD] =
             core::array::from_fn(|m| core::array::from_fn(|r| lam_fold[m].row_plane(r, k)));
         let mut s = 0;
         while s < RING_DEGREE {
-            let mut acc = _mm512_setzero_si512();
-            // SAFETY: `RING_DEGREE = 256` is divisible by 8; all slices have length 256.
+            // The sums of the slots `s, s + 2, ..` and of the slots `s + 1, s + 3, ..`.
+            let mut even = _mm512_setzero_si512();
+            let mut odd = _mm512_setzero_si512();
+            // SAFETY: `RING_DEGREE = 256` is divisible by 16; all slices have length 256.
             unsafe {
                 for m in 0..WIDE_FOLD {
                     for r in 0..MODULE_K {
-                        let lv = load_widen8(weights[m][r].as_ptr().add(s));
-                        let pv = load_widen8(polys[m][r].as_ptr().add(s));
-                        acc = _mm512_add_epi64(acc, _mm512_mul_epu32(lv, pv));
+                        let lv = _mm512_loadu_si512(weights[m][r].as_ptr().add(s).cast());
+                        let pv = _mm512_loadu_si512(polys[m][r].as_ptr().add(s).cast());
+                        even = _mm512_add_epi64(even, _mm512_mul_epu32(lv, pv));
+                        let lv = _mm512_srli_epi64::<32>(lv);
+                        let pv = _mm512_srli_epi64::<32>(pv);
+                        odd = _mm512_add_epi64(odd, _mm512_mul_epu32(lv, pv));
                     }
                 }
-                let mut v = reduce55_8(acc);
+                let mut v = reduce55_halves(even, odd);
                 if negate {
-                    let neg = _mm256_sub_epi32(vq256, v);
-                    v = _mm256_min_epu32(neg, _mm256_sub_epi32(neg, vq256));
+                    let neg = _mm512_sub_epi32(vq, v);
+                    v = _mm512_min_epu32(neg, _mm512_sub_epi32(neg, vq));
                 }
-                store8(out.as_mut_ptr().add(s), v);
+                _mm512_storeu_si512(out.as_mut_ptr().add(s).cast(), v);
             }
-            s += W;
+            s += 2 * W;
         }
     }
     let raw_refs: [&[u32]; DEGREE] = core::array::from_fn(|k| raw[k].as_slice());

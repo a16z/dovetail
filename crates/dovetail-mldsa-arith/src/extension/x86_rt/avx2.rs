@@ -8,10 +8,11 @@ use super::{PreparedLambda, MODULE_K, RING_DEGREE, WIDE_FOLD};
 use std::arch::x86_64::{
     __m128i, __m256i, _mm256_add_epi32, _mm256_add_epi64, _mm256_and_si256, _mm256_castsi256_si128,
     _mm256_cvtepu32_epi64, _mm256_extracti128_si256, _mm256_loadu_si256, _mm256_min_epu32,
-    _mm256_mul_epu32, _mm256_permute4x64_epi64, _mm256_set1_epi32, _mm256_set1_epi64x,
-    _mm256_setzero_si256, _mm256_shuffle_epi32, _mm256_srli_epi64, _mm256_storeu_si256,
-    _mm256_sub_epi32, _mm256_sub_epi64, _mm_add_epi64, _mm_cvtsi128_si64, _mm_loadu_si128,
-    _mm_min_epu32, _mm_set1_epi32, _mm_storeu_si128, _mm_sub_epi32, _mm_unpackhi_epi64,
+    _mm256_mul_epu32, _mm256_or_si256, _mm256_permute4x64_epi64, _mm256_set1_epi32,
+    _mm256_set1_epi64x, _mm256_setzero_si256, _mm256_shuffle_epi32, _mm256_slli_epi64,
+    _mm256_srli_epi64, _mm256_storeu_si256, _mm256_sub_epi32, _mm256_sub_epi64, _mm_add_epi64,
+    _mm_cvtsi128_si64, _mm_loadu_si128, _mm_min_epu32, _mm_set1_epi32, _mm_storeu_si128,
+    _mm_sub_epi32, _mm_unpackhi_epi64,
 };
 
 const W: usize = 4;
@@ -30,10 +31,11 @@ unsafe fn store4(ptr: *mut u32, v: __m128i) {
     unsafe { _mm_storeu_si128(ptr.cast(), v) }
 }
 
-/// Vectorized `reduce55` on 4 `u64` lanes (each `< 2^55`), returning 4 canonical `u32`s `< Q`.
+/// `reduce55` up to its last two subtractions of `Q`, on 4 `u64` lanes that are
+/// each below `2^55`. Every result is below `3 Q`.
 #[inline]
 #[target_feature(enable = "avx2")]
-fn reduce55_4(x: __m256i) -> __m128i {
+fn partly_reduce55_4(x: __m256i) -> __m256i {
     let high = _mm256_srli_epi64::<23>(x);
     let low = _mm256_and_si256(x, _mm256_set1_epi64x(0x7f_ffff));
     let f = _mm256_add_epi64(_mm256_mul_epu32(high, _mm256_set1_epi64x(8191)), low);
@@ -42,7 +44,26 @@ fn reduce55_4(x: __m256i) -> __m128i {
         f_hi,
         _mm256_set1_epi64x(BARRETT.cast_signed()),
     ));
-    let rem = _mm256_sub_epi64(f, _mm256_mul_epu32(est, _mm256_set1_epi64x(i64::from(Q))));
+    _mm256_sub_epi64(f, _mm256_mul_epu32(est, _mm256_set1_epi64x(i64::from(Q))))
+}
+
+/// The 8 residues of the sums that `even` holds for the even lanes of the
+/// result and `odd` for its odd lanes. Every sum is below `2^55`.
+#[inline]
+#[target_feature(enable = "avx2")]
+fn reduce55_halves(even: __m256i, odd: __m256i) -> __m256i {
+    let odd = _mm256_slli_epi64::<32>(partly_reduce55_4(odd));
+    let r0 = _mm256_or_si256(partly_reduce55_4(even), odd);
+    let vq = _mm256_set1_epi32(Q as i32);
+    let r1 = _mm256_min_epu32(r0, _mm256_sub_epi32(r0, vq));
+    _mm256_min_epu32(r1, _mm256_sub_epi32(r1, vq))
+}
+
+/// Vectorized `reduce55` on 4 `u64` lanes (each `< 2^55`), returning 4 canonical `u32`s `< Q`.
+#[inline]
+#[target_feature(enable = "avx2")]
+fn reduce55_4(x: __m256i) -> __m128i {
+    let rem = partly_reduce55_4(x);
     // Pack the four low 32-bit halves (lanes 0, 2, 4, 6) into `__m128i`.
     let s = _mm256_shuffle_epi32::<0b10_00_10_00>(rem);
     let r0 = _mm256_castsi256_si128(_mm256_permute4x64_epi64::<0b11_01_10_00>(s));
@@ -764,30 +785,35 @@ pub(in crate::extension) fn fold_block_wide(
     dst: &mut [&mut [u32]; DEGREE],
 ) {
     let mut raw = [[0_u32; RING_DEGREE]; DEGREE];
-    let vq128 = _mm_set1_epi32(Q as i32);
+    let vq = _mm256_set1_epi32(Q as i32);
     for (k, out) in raw.iter_mut().enumerate() {
         let weights: [[&[u32; RING_DEGREE]; MODULE_K]; WIDE_FOLD] =
             core::array::from_fn(|m| core::array::from_fn(|r| lam_fold[m].row_plane(r, k)));
         let mut s = 0;
         while s < RING_DEGREE {
-            let mut acc = _mm256_setzero_si256();
-            // SAFETY: `RING_DEGREE = 256` is divisible by 4; all slices have length 256.
+            // The sums of the slots `s, s + 2, ..` and of the slots `s + 1, s + 3, ..`.
+            let mut even = _mm256_setzero_si256();
+            let mut odd = _mm256_setzero_si256();
+            // SAFETY: `RING_DEGREE = 256` is divisible by 8; all slices have length 256.
             unsafe {
                 for m in 0..WIDE_FOLD {
                     for r in 0..MODULE_K {
-                        let lv = load_widen4(weights[m][r].as_ptr().add(s));
-                        let pv = load_widen4(polys[m][r].as_ptr().add(s));
-                        acc = _mm256_add_epi64(acc, _mm256_mul_epu32(lv, pv));
+                        let lv = _mm256_loadu_si256(weights[m][r].as_ptr().add(s).cast());
+                        let pv = _mm256_loadu_si256(polys[m][r].as_ptr().add(s).cast());
+                        even = _mm256_add_epi64(even, _mm256_mul_epu32(lv, pv));
+                        let lv = _mm256_srli_epi64::<32>(lv);
+                        let pv = _mm256_srli_epi64::<32>(pv);
+                        odd = _mm256_add_epi64(odd, _mm256_mul_epu32(lv, pv));
                     }
                 }
-                let mut v = reduce55_4(acc);
+                let mut v = reduce55_halves(even, odd);
                 if negate {
-                    let neg = _mm_sub_epi32(vq128, v);
-                    v = _mm_min_epu32(neg, _mm_sub_epi32(neg, vq128));
+                    let neg = _mm256_sub_epi32(vq, v);
+                    v = _mm256_min_epu32(neg, _mm256_sub_epi32(neg, vq));
                 }
-                store4(out.as_mut_ptr().add(s), v);
+                _mm256_storeu_si256(out.as_mut_ptr().add(s).cast(), v);
             }
-            s += W;
+            s += 2 * W;
         }
     }
     let raw_refs: [&[u32]; DEGREE] = core::array::from_fn(|k| raw[k].as_slice());
