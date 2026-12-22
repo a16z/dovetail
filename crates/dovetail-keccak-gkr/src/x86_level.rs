@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //! The level of the layer prover's x86-64 kernels that this process runs.
 //!
-//! Two dispatchers read it: the bit-level passes in `kernels::x86_rt`, which a build with
-//! AVX-512BW, VPCLMULQDQ and GFNI enabled at compile time does not contain, and the row kernels in
-//! `prover::std_gf128`, which every x86-64 build chooses when it runs. [`level`] reads the choice
+//! Two dispatchers read it, in every x86-64 build: the bit-level passes in `kernels::x86_rt` and
+//! the row kernels in `prover::std_gf128`. [`level`] reads the choice
 //! once: the best level the CPU supports, or the one [`LEVEL_VARIABLE`] names.
 
 use std::sync::OnceLock;

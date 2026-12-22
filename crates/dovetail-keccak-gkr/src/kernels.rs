@@ -3,22 +3,10 @@
 //! The bit-level kernels of the layer prover, over one block position at a time: the 32 packs of
 //! one bit position of one block.
 //!
-//! Portable, NEON (PMULL) and x86-64 forms agree bit for bit. With AVX-512F/BW, VPCLMULQDQ
-//! and GFNI enabled, x86-64 uses fixed kernels. Otherwise it selects a level at run time.
+//! Portable, NEON (PMULL) and x86-64 forms agree bit for bit. The functions here run the NEON or
+//! the portable form. On x86-64 the passes call [`x86_rt`] at a level selected at run time.
 
-#[cfg(any(
-    test,
-    not(any(
-        all(aarch64_neon_le, target_feature = "aes"),
-        all(
-            target_arch = "x86_64",
-            target_feature = "avx512f",
-            target_feature = "avx512bw",
-            target_feature = "vpclmulqdq",
-            target_feature = "gfni"
-        )
-    ))
-))]
+#[cfg(any(test, not(all(aarch64_neon_le, target_feature = "aes"))))]
 use crate::primitives::field::gf2_64::mul_wide;
 
 use crate::primitives::field::FIELD_WORDS;
@@ -194,48 +182,15 @@ pub fn embed_extend(words: &[u64; BLOCK_WORDS], out: &mut [u32; MIXED_PADDED]) {
 /// The 32 packs of a block position, embedded.
 #[inline(always)]
 pub fn embed(words: &[u64; BLOCK_WORDS]) -> [u32; PACKS] {
-    #[cfg(all(
-        target_arch = "x86_64",
-        target_feature = "avx512f",
-        target_feature = "avx512bw",
-        target_feature = "vpclmulqdq",
-        target_feature = "gfni"
-    ))]
-    // SAFETY: AVX-512/GFNI/VPCLMULQDQ are enabled by this cfg; the fixed-size
-    // array references provide the complete input and exclusive output regions.
-    unsafe {
-        x86::embed(words)
-    }
     #[cfg(aarch64_neon_le)]
     {
         neon::embed(words)
     }
-    #[cfg(not(any(
-        all(
-            target_arch = "x86_64",
-            target_feature = "avx512f",
-            target_feature = "avx512bw",
-            target_feature = "vpclmulqdq",
-            target_feature = "gfni"
-        ),
-        aarch64_neon_le
-    )))]
+    #[cfg(not(aarch64_neon_le))]
     embed_portable(words)
 }
 
-#[cfg(any(
-    test,
-    not(any(
-        aarch64_neon_le,
-        all(
-            target_arch = "x86_64",
-            target_feature = "avx512f",
-            target_feature = "avx512bw",
-            target_feature = "vpclmulqdq",
-            target_feature = "gfni"
-        )
-    ))
-))]
+#[cfg(any(test, not(aarch64_neon_le)))]
 pub fn embed_portable(words: &[u64; BLOCK_WORDS]) -> [u32; PACKS] {
     std::array::from_fn(|q| RMFE.embed((words[q / 4] >> (16 * (q % 4))) as u16))
 }
@@ -243,18 +198,6 @@ pub fn embed_portable(words: &[u64; BLOCK_WORDS]) -> [u32; PACKS] {
 /// The unprojected `chi` of 32 packs: `ones * (a + c) + b * c`.
 #[inline(always)]
 pub fn products(a: &[u32; PACKS], b: &[u32; PACKS], c: &[u32; PACKS]) -> [u64; PACKS] {
-    #[cfg(all(
-        target_arch = "x86_64",
-        target_feature = "avx512f",
-        target_feature = "avx512bw",
-        target_feature = "vpclmulqdq",
-        target_feature = "gfni"
-    ))]
-    // SAFETY: AVX-512/GFNI/VPCLMULQDQ are enabled by this cfg; the fixed-size
-    // array references provide the complete input and exclusive output regions.
-    unsafe {
-        x86::products(a, b, c)
-    }
     #[cfg(all(aarch64_neon_le, target_feature = "aes"))]
     {
         // SAFETY: AES/PMULL is enabled at compile time.
@@ -269,32 +212,11 @@ pub fn products(a: &[u32; PACKS], b: &[u32; PACKS], c: &[u32; PACKS]) -> [u64; P
             products_portable(a, b, c)
         }
     }
-    #[cfg(not(any(
-        all(
-            target_arch = "x86_64",
-            target_feature = "avx512f",
-            target_feature = "avx512bw",
-            target_feature = "vpclmulqdq",
-            target_feature = "gfni"
-        ),
-        aarch64_neon_le
-    )))]
+    #[cfg(not(aarch64_neon_le))]
     products_portable(a, b, c)
 }
 
-#[cfg(any(
-    test,
-    not(any(
-        all(aarch64_neon_le, target_feature = "aes"),
-        all(
-            target_arch = "x86_64",
-            target_feature = "avx512f",
-            target_feature = "avx512bw",
-            target_feature = "vpclmulqdq",
-            target_feature = "gfni"
-        )
-    ))
-))]
+#[cfg(any(test, not(all(aarch64_neon_le, target_feature = "aes"))))]
 pub fn products_portable(a: &[u32; PACKS], b: &[u32; PACKS], c: &[u32; PACKS]) -> [u64; PACKS] {
     let ones = u64::from(RMFE.ones);
     std::array::from_fn(|q| {
@@ -310,18 +232,6 @@ pub fn skip_row(
     e: &[[u32; MIXED_PADDED]; 5],
     weights: [&[u64; FIELD_WORDS]; 5],
 ) {
-    #[cfg(all(
-        target_arch = "x86_64",
-        target_feature = "avx512f",
-        target_feature = "avx512bw",
-        target_feature = "vpclmulqdq",
-        target_feature = "gfni"
-    ))]
-    // SAFETY: AVX-512/GFNI/VPCLMULQDQ are enabled by this cfg; the fixed-size
-    // array references provide the complete input and exclusive output regions.
-    unsafe {
-        x86::skip_row(acc, e, weights);
-    }
     #[cfg(all(aarch64_neon_le, target_feature = "aes"))]
     {
         // SAFETY: AES/PMULL is enabled at compile time.
@@ -336,32 +246,11 @@ pub fn skip_row(
             skip_row_portable(acc, e, weights);
         }
     }
-    #[cfg(not(any(
-        all(
-            target_arch = "x86_64",
-            target_feature = "avx512f",
-            target_feature = "avx512bw",
-            target_feature = "vpclmulqdq",
-            target_feature = "gfni"
-        ),
-        aarch64_neon_le
-    )))]
+    #[cfg(not(aarch64_neon_le))]
     skip_row_portable(acc, e, weights);
 }
 
-#[cfg(any(
-    test,
-    not(any(
-        all(aarch64_neon_le, target_feature = "aes"),
-        all(
-            target_arch = "x86_64",
-            target_feature = "avx512f",
-            target_feature = "avx512bw",
-            target_feature = "vpclmulqdq",
-            target_feature = "gfni"
-        )
-    ))
-))]
+#[cfg(any(test, not(all(aarch64_neon_le, target_feature = "aes"))))]
 pub fn skip_row_portable(
     acc: &mut SkipAcc,
     e: &[[u32; MIXED_PADDED]; 5],
@@ -389,18 +278,6 @@ pub fn skip_row_portable(
 #[cfg(test)]
 #[inline(always)]
 pub fn fold_group(e: &[u32; GROUP], weights: &[[u64; GROUP]; FIELD_WORDS]) -> [u128; FIELD_WORDS] {
-    #[cfg(all(
-        target_arch = "x86_64",
-        target_feature = "avx512f",
-        target_feature = "avx512bw",
-        target_feature = "vpclmulqdq",
-        target_feature = "gfni"
-    ))]
-    // SAFETY: AVX-512/GFNI/VPCLMULQDQ are enabled by this cfg; the fixed-size
-    // array references provide the complete input and exclusive output regions.
-    unsafe {
-        x86::fold_group(e, weights)
-    }
     #[cfg(all(aarch64_neon_le, target_feature = "aes"))]
     {
         // SAFETY: AES/PMULL is enabled at compile time.
@@ -415,16 +292,7 @@ pub fn fold_group(e: &[u32; GROUP], weights: &[[u64; GROUP]; FIELD_WORDS]) -> [u
             fold_group_portable(e, weights)
         }
     }
-    #[cfg(not(any(
-        all(
-            target_arch = "x86_64",
-            target_feature = "avx512f",
-            target_feature = "avx512bw",
-            target_feature = "vpclmulqdq",
-            target_feature = "gfni"
-        ),
-        aarch64_neon_le
-    )))]
+    #[cfg(not(aarch64_neon_le))]
     fold_group_portable(e, weights)
 }
 
@@ -438,234 +306,11 @@ pub fn fold_group_portable(
     })
 }
 
-#[cfg(all(
-    target_arch = "x86_64",
-    target_feature = "avx512f",
-    target_feature = "avx512bw",
-    target_feature = "vpclmulqdq",
-    target_feature = "gfni"
-))]
-mod x86 {
-    use core::arch::x86_64::{
-        __m512i, _mm256_loadu_si256, _mm512_and_si512, _mm512_clmulepi64_epi128,
-        _mm512_cvtepu32_epi64, _mm512_gf2p8affine_epi64_epi8, _mm512_load_si512,
-        _mm512_loadu_si512, _mm512_or_si512, _mm512_permutex2var_epi64, _mm512_set1_epi16,
-        _mm512_set1_epi64, _mm512_setr_epi64, _mm512_setzero_si512, _mm512_slli_epi16,
-        _mm512_srli_epi16, _mm512_store_si512, _mm512_storeu_si512, _mm512_unpackhi_epi16,
-        _mm512_unpacklo_epi16, _mm512_unpacklo_epi64, _mm512_xor_si512,
-    };
-
-    #[cfg(test)]
-    use super::GROUP;
-    use super::{Lanes, SkipAcc, BLOCK_WORDS, FIELD_WORDS, MIXED_PADDED, PACKS, RMFE};
-
-    /// The matrices sending a pack's low and high byte to each byte of its embedding. An affine
-    /// byte map reads output bit `t` off matrix byte `7 - t`.
-    const MATRICES: [[i64; 3]; 2] = {
-        let mut out = [[0; 3]; 2];
-        let mut half = 0;
-        while half < 2 {
-            let mut k = 0;
-            while k < 3 {
-                let mut matrix = 0u64;
-                let mut t = 0;
-                while t < 8 {
-                    let mut row = 0u64;
-                    let mut i = 0;
-                    while i < 8 {
-                        row |= ((RMFE.emb[8 * half + i] >> (8 * k + t) & 1) as u64) << i;
-                        i += 1;
-                    }
-                    matrix |= row << (8 * (7 - t));
-                    t += 1;
-                }
-                out[half][k] = matrix.cast_signed();
-                k += 1;
-            }
-            half += 1;
-        }
-        out
-    };
-
-    #[inline(always)]
-    pub unsafe fn embed(words: &[u64; BLOCK_WORDS]) -> [u32; PACKS] {
-        // SAFETY: AVX-512/GFNI features are enabled at compile time; the input is 64 bytes
-        // and the two unaligned output stores each cover 16 of PACKS u32s.
-        unsafe {
-            let m = &MATRICES;
-            let v = _mm512_loadu_si512(words.as_ptr().cast());
-            // Byte `k` of the embedding, in the low byte of each pack's 16 bits.
-            let byte = |k: usize| {
-                let lo = _mm512_gf2p8affine_epi64_epi8(v, _mm512_set1_epi64(m[0][k]), 0);
-                let hi = _mm512_gf2p8affine_epi64_epi8(v, _mm512_set1_epi64(m[1][k]), 0);
-                _mm512_and_si512(
-                    _mm512_xor_si512(lo, _mm512_srli_epi16(hi, 8)),
-                    _mm512_set1_epi16(0x00ff),
-                )
-            };
-            let low = _mm512_or_si512(byte(0), _mm512_slli_epi16(byte(1), 8));
-            let high = byte(2);
-            // Interleaving the halves leaves each lane's four low packs, then its four high ones.
-            let (first, second) = (
-                _mm512_unpacklo_epi16(low, high),
-                _mm512_unpackhi_epi16(low, high),
-            );
-            let mut out = [0u32; PACKS];
-            let order = |from: i64| {
-                _mm512_setr_epi64(
-                    from,
-                    from + 1,
-                    8 + from,
-                    9 + from,
-                    from + 2,
-                    from + 3,
-                    10 + from,
-                    11 + from,
-                )
-            };
-            _mm512_storeu_si512(
-                out.as_mut_ptr().cast(),
-                _mm512_permutex2var_epi64(first, order(0), second),
-            );
-            _mm512_storeu_si512(
-                out.as_mut_ptr().add(16).cast(),
-                _mm512_permutex2var_epi64(first, order(4), second),
-            );
-            out
-        }
-    }
-
-    /// Eight packs, a word each.
-    #[inline(always)]
-    unsafe fn load(p: *const u32) -> __m512i {
-        // SAFETY: the caller provides eight readable u32s at p; the load is unaligned and
-        // AVX-512 is enabled at compile time.
-        unsafe { _mm512_cvtepu32_epi64(_mm256_loadu_si256(p.cast())) }
-    }
-
-    #[inline(always)]
-    pub unsafe fn products(a: &[u32; PACKS], b: &[u32; PACKS], c: &[u32; PACKS]) -> [u64; PACKS] {
-        // SAFETY: each group reads eight of PACKS elements and writes eight outputs; all
-        // required vector features are enabled at compile time.
-        unsafe {
-            let ones = _mm512_set1_epi64(i64::from(RMFE.ones));
-            let mut out = [0u64; PACKS];
-            for g in 0..4 {
-                let (za, zb, zc) = (
-                    load(a.as_ptr().add(8 * g)),
-                    load(b.as_ptr().add(8 * g)),
-                    load(c.as_ptr().add(8 * g)),
-                );
-                let linear = _mm512_xor_si512(za, zc);
-                let even = _mm512_xor_si512(
-                    _mm512_clmulepi64_epi128(zb, zc, 0x00),
-                    _mm512_clmulepi64_epi128(linear, ones, 0x00),
-                );
-                let odd = _mm512_xor_si512(
-                    _mm512_clmulepi64_epi128(zb, zc, 0x11),
-                    _mm512_clmulepi64_epi128(linear, ones, 0x01),
-                );
-                _mm512_storeu_si512(
-                    out.as_mut_ptr().add(8 * g).cast(),
-                    _mm512_unpacklo_epi64(even, odd),
-                );
-            }
-            out
-        }
-    }
-
-    #[inline(always)]
-    unsafe fn add(acc: &mut Lanes, x: __m512i) {
-        // SAFETY: Lanes is 64-byte aligned and contains exactly 64 bytes; the load and store
-        // use its exclusive reference.
-        unsafe {
-            let p = std::ptr::from_mut::<Lanes>(acc).cast();
-            _mm512_store_si512(p, _mm512_xor_si512(_mm512_load_si512(p), x));
-        }
-    }
-
-    /// The accumulators of a run of patterns stay in registers across the row.
-    #[inline(always)]
-    pub unsafe fn skip_row(
-        acc: &mut SkipAcc,
-        e: &[[u32; MIXED_PADDED]; 5],
-        weights: [&[u64; FIELD_WORDS]; 5],
-    ) {
-        // SAFETY: MIXED_PADDED is a multiple of eight; each load covers one group, and each aligned
-        // accumulator is a complete Lanes value. Required features are enabled at compile
-        // time.
-        unsafe {
-            let w: [[__m512i; FIELD_WORDS]; 5] = std::array::from_fn(|x| {
-                std::array::from_fn(|k| _mm512_set1_epi64(weights[x][k].cast_signed()))
-            });
-            for g in 0..MIXED_PADDED / 8 {
-                let z: [__m512i; 5] = std::array::from_fn(|x| load(e[x].as_ptr().add(8 * g)));
-                let mut sums = [[_mm512_setzero_si512(); 2]; FIELD_WORDS];
-                for x in 0..5 {
-                    let (zb, zc) = (z[(x + 1) % 5], z[(x + 2) % 5]);
-                    let even = _mm512_clmulepi64_epi128(zb, zc, 0x00);
-                    let odd = _mm512_clmulepi64_epi128(zb, zc, 0x11);
-                    for k in 0..FIELD_WORDS {
-                        sums[k][0] = _mm512_xor_si512(
-                            sums[k][0],
-                            _mm512_clmulepi64_epi128(even, w[x][k], 0x00),
-                        );
-                        sums[k][1] = _mm512_xor_si512(
-                            sums[k][1],
-                            _mm512_clmulepi64_epi128(odd, w[x][k], 0x00),
-                        );
-                    }
-                }
-                for (k, sum) in sums.iter().enumerate() {
-                    add(&mut acc.0[k][2 * g], sum[0]);
-                    add(&mut acc.0[k][2 * g + 1], sum[1]);
-                }
-            }
-        }
-    }
-
-    #[cfg(test)]
-    #[inline(always)]
-    pub unsafe fn fold_group(
-        e: &[u32; GROUP],
-        weights: &[[u64; GROUP]; FIELD_WORDS],
-    ) -> [u128; FIELD_WORDS] {
-        // SAFETY: GROUP is a multiple of eight; vector reads stay within e and weights and
-        // the final store fills the four-u128 lanes array. Required features are enabled at
-        // compile time.
-        unsafe {
-            let mut out = [0u128; FIELD_WORDS];
-            for k in 0..FIELD_WORDS {
-                let mut acc = _mm512_setzero_si512();
-                for g in 0..GROUP / 8 {
-                    let ze = load(e.as_ptr().add(8 * g));
-                    let zw = _mm512_loadu_si512(weights[k].as_ptr().add(8 * g).cast());
-                    acc = _mm512_xor_si512(acc, _mm512_clmulepi64_epi128(ze, zw, 0x00));
-                    acc = _mm512_xor_si512(acc, _mm512_clmulepi64_epi128(ze, zw, 0x11));
-                }
-                let mut lanes = [0u128; 4];
-                _mm512_storeu_si512(lanes.as_mut_ptr().cast(), acc);
-                out[k] = lanes[0] ^ lanes[1] ^ lanes[2] ^ lanes[3];
-            }
-            out
-        }
-    }
-}
-
 #[cfg(aarch64_neon_le)]
 pub(crate) mod neon;
 
-/// The kernels chosen when the program runs: an `x86_64` build that does not enable the wide
-/// kernels' features holds every level and takes one per pass.
-#[cfg(all(
-    target_arch = "x86_64",
-    not(all(
-        target_feature = "avx512f",
-        target_feature = "avx512bw",
-        target_feature = "vpclmulqdq",
-        target_feature = "gfni"
-    ))
-))]
+/// The kernels of every x86-64 level. The passes take a level when the program runs.
+#[cfg(target_arch = "x86_64")]
 pub(crate) mod x86_rt;
 
 #[cfg(test)]

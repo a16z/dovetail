@@ -916,40 +916,14 @@ fn add_mul(total: &mut [u64; SKIP_SUM_WORDS], a: &[u64; TABLE_WORDS], b: &Elemen
     }
 }
 
-/// The layer whose two bit-level passes [`prove_layer`] calls. Where the kernels are fixed when
-/// the program is compiled it is [`Layer`] itself. An `x86_64` build that does not enable the
-/// wide kernels' features chooses the kernels when the program runs, and its passes are
-/// those of the `x86_rt` module.
-#[cfg(not(all(
-    target_arch = "x86_64",
-    not(all(
-        target_feature = "avx512f",
-        target_feature = "avx512bw",
-        target_feature = "vpclmulqdq",
-        target_feature = "gfni"
-    ))
-)))]
+/// The layer whose two bit-level passes [`prove_layer`] calls: [`Layer`] itself, except on
+/// `x86_64`, where the passes are those of `x86_rt` and take their kernels when the program runs.
+#[cfg(not(target_arch = "x86_64"))]
 use Layer as Isa;
 
-#[cfg(all(
-    target_arch = "x86_64",
-    not(all(
-        target_feature = "avx512f",
-        target_feature = "avx512bw",
-        target_feature = "vpclmulqdq",
-        target_feature = "gfni"
-    ))
-))]
+#[cfg(target_arch = "x86_64")]
 mod x86_rt;
-#[cfg(all(
-    target_arch = "x86_64",
-    not(all(
-        target_feature = "avx512f",
-        target_feature = "avx512bw",
-        target_feature = "vpclmulqdq",
-        target_feature = "gfni"
-    ))
-))]
+#[cfg(target_arch = "x86_64")]
 use x86_rt::Isa;
 
 #[cfg(test)]

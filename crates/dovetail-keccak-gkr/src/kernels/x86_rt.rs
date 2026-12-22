@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //! The kernels of the layer prover's two bit-level passes, chosen when the program runs.
 //!
-//! An `x86_64` build that does not enable AVX-512BW, VPCLMULQDQ and GFNI at compile time holds
-//! this module in place of the compile-time `x86` one. It carries the kernels at four levels:
+//! The kernels at four levels:
 //!
 //! * `portable`: the portable kernels of the parent module, the only ones a CPU without a
 //!   carry-less multiply can run;
@@ -10,8 +9,7 @@
 //! * `avx2`: the same kernels compiled for AVX2 and PCLMULQDQ. AVX2 has no carry-less multiply of
 //!   its own, so the products stay on 128-bit registers and AVX2 serves the loops around them. A
 //!   CPU that also has VPCLMULQDQ runs the `*_vpclmul` forms, four packs to a 256-bit register;
-//! * `avx512`: the wide kernels of the compile-time module, on AVX-512F, AVX-512BW, VPCLMULQDQ
-//!   and GFNI, eight packs to a register.
+//! * `avx512`: AVX-512F, AVX-512BW, VPCLMULQDQ and GFNI, eight packs to a 512-bit register.
 //!
 //! All levels agree bit for bit. The callers take [`crate::x86_level::level`] once per pass and
 //! enter one kernel per block, so no product asks the CPU anything.
@@ -417,8 +415,7 @@ pub mod avx2 {
     }
 }
 
-/// The kernels on 512-bit registers: those of the compile-time `x86` module of the parent, with
-/// their features enabled on each function in place of the whole build.
+/// The kernels on 512-bit registers.
 pub mod avx512 {
     use core::arch::x86_64::{
         __m512i, _mm256_loadu_si256, _mm512_and_si512, _mm512_clmulepi64_epi128,

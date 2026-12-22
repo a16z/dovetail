@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //! The layer prover's two bit-level passes with their kernels chosen when the program runs.
 //!
-//! [`Isa`] stands where [`Layer`] stands in a build whose kernels are fixed at compile time. At
-//! the portable level it calls the passes of [`Layer`]. At another level it runs the same pass
-//! with one kernel entered per block, compiled for that level's CPU features; the sums, their
-//! order of combination and every value handed back are those of [`Layer`]'s passes.
+//! [`Isa`] stands where [`Layer`] stands on other architectures. At the portable level it calls
+//! the passes of [`Layer`]. At another level it runs the same pass with one kernel entered per
+//! block, compiled for that level's CPU features; the sums, their order of combination and every
+//! value handed back are those of [`Layer`]'s passes.
 
 use super::{
     add_mul, row_positions, ternary, words, Groups, Layer, ProductChunk, CHUNKS, CHUNK_WORDS,

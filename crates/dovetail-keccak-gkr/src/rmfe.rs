@@ -35,33 +35,9 @@ pub struct Rmfe {
     /// `embed` of each unit vector.
     pub emb: [u32; PACK],
     /// `embed` of a low byte and of a high byte.
-    #[cfg(any(
-        test,
-        not(any(
-            aarch64_neon_le,
-            all(
-                target_arch = "x86_64",
-                target_feature = "avx512f",
-                target_feature = "avx512bw",
-                target_feature = "vpclmulqdq",
-                target_feature = "gfni"
-            )
-        ))
-    ))]
+    #[cfg(any(test, not(aarch64_neon_le)))]
     pub emb_lo: [u32; 256],
-    #[cfg(any(
-        test,
-        not(any(
-            aarch64_neon_le,
-            all(
-                target_arch = "x86_64",
-                target_feature = "avx512f",
-                target_feature = "avx512bw",
-                target_feature = "vpclmulqdq",
-                target_feature = "gfni"
-            )
-        ))
-    ))]
+    #[cfg(any(test, not(aarch64_neon_le)))]
     pub emb_hi: [u32; 256],
     /// Bit `i` of `project(p)` is the parity of `p & proj[i]`.
     #[cfg(test)]
@@ -199,33 +175,9 @@ impl Rmfe {
         let (emb_lo, emb_hi) = (byte_table(&emb, 0), byte_table(&emb, 8));
         Self {
             emb,
-            #[cfg(any(
-                test,
-                not(any(
-                    aarch64_neon_le,
-                    all(
-                        target_arch = "x86_64",
-                        target_feature = "avx512f",
-                        target_feature = "avx512bw",
-                        target_feature = "vpclmulqdq",
-                        target_feature = "gfni"
-                    )
-                ))
-            ))]
+            #[cfg(any(test, not(aarch64_neon_le)))]
             emb_lo,
-            #[cfg(any(
-                test,
-                not(any(
-                    aarch64_neon_le,
-                    all(
-                        target_arch = "x86_64",
-                        target_feature = "avx512f",
-                        target_feature = "avx512bw",
-                        target_feature = "vpclmulqdq",
-                        target_feature = "gfni"
-                    )
-                ))
-            ))]
+            #[cfg(any(test, not(aarch64_neon_le)))]
             emb_hi,
             #[cfg(test)]
             proj,
@@ -234,19 +186,7 @@ impl Rmfe {
     }
 
     #[inline(always)]
-    #[cfg(any(
-        test,
-        not(any(
-            aarch64_neon_le,
-            all(
-                target_arch = "x86_64",
-                target_feature = "avx512f",
-                target_feature = "avx512bw",
-                target_feature = "vpclmulqdq",
-                target_feature = "gfni"
-            )
-        ))
-    ))]
+    #[cfg(any(test, not(aarch64_neon_le)))]
     pub fn embed(&self, a: u16) -> u32 {
         self.emb_lo[a as usize & 0xff] ^ self.emb_hi[a as usize >> 8]
     }
