@@ -354,12 +354,25 @@ pub fn compute_slices_for<'a, P: ParamSet, const C: usize, const G: i32>(
         .try_for_each(fill_rec)?;
     #[cfg(not(feature = "parallel"))]
     v_quots
-        .chunks_exact_mut(LIVE_ROWS)
-        .zip(v_res.chunks_exact_mut(LIVE_ROWS))
-        .zip(q_slice.chunks_exact_mut(RECORD_WORDS))
-        .zip(r_slice.chunks_exact_mut(RECORD_WORDS))
+        .as_chunks_mut::<LIVE_ROWS>()
+        .0
+        .iter_mut()
+        .zip(v_res.as_chunks_mut::<LIVE_ROWS>().0.iter_mut())
+        .zip(q_slice.as_chunks_mut::<RECORD_WORDS>().0.iter_mut())
+        .zip(r_slice.as_chunks_mut::<RECORD_WORDS>().0.iter_mut())
         .enumerate()
-        .try_for_each(fill_rec)?;
+        .try_for_each(|(t, (((q_out, r_out), qw_out), rw_out))| {
+            fill_rec((
+                t,
+                (
+                    (
+                        (q_out.as_mut_slice(), r_out.as_mut_slice()),
+                        qw_out.as_mut_slice(),
+                    ),
+                    rw_out.as_mut_slice(),
+                ),
+            ))
+        })?;
 
     Ok((v_quots, v_res, v_words))
 }
