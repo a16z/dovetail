@@ -685,6 +685,25 @@ mod aarch64_kernel_tests {
 
     #[test]
     fn aarch64_fill_rows_matches_portable_and_exercises_sme2() {
+        #[cfg(all(target_os = "macos", target_endian = "little"))]
+        let sme2 = {
+            use std::io::Write as _;
+            let available = dovetail_keccak_gkr::sme2_counts::available();
+            match std::env::var("DOVETAIL_REQUIRE_SME2").as_deref() {
+                Ok("1") => assert!(available, "SME2 BMOPA unavailable or disabled"),
+                Ok("0") | Err(std::env::VarError::NotPresent) => {}
+                _ => panic!("DOVETAIL_REQUIRE_SME2 must be 0, 1 or unset"),
+            }
+            if !available {
+                // libtest hides `eprintln!` output of tests that pass.
+                writeln!(
+                    std::io::stderr(),
+                    "skipped SME2 lift counts: unavailable or disabled"
+                )
+                .unwrap();
+            }
+            available
+        };
         let mut state = 0x7f4a_7c15_9e37_79b9_u64;
         for &row_words in &[1, 63, 64, 511, 512, 513] {
             let masks: Vec<u64> = (0..LIFT_TERMS * row_words)
@@ -702,7 +721,7 @@ mod aarch64_kernel_tests {
                     "fill_rows mismatch row_words={row_words} num_rows={num_rows}"
                 );
                 #[cfg(all(target_os = "macos", target_endian = "little"))]
-                if num_rows >= 4 && dovetail_keccak_gkr::sme2_counts::available() {
+                if num_rows >= 4 && sme2 {
                     let mut sme_got = vec![u32::MAX; num_rows * LIFT_TERMS];
                     assert!(
                         dovetail_keccak_gkr::sme2_counts::try_fill_rows_128(

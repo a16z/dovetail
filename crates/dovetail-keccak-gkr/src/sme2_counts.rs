@@ -15,7 +15,7 @@ use core::arch::aarch64::{
 use std::ffi::{c_char, c_int, c_void, CStr};
 use std::sync::OnceLock;
 
-#[cfg(feature = "prover")]
+#[cfg(any(feature = "prover", feature = "lift-counts-parallel"))]
 use rayon::prelude::*;
 
 const LANES: usize = 16;
@@ -442,7 +442,7 @@ pub fn try_fill_rows_128(
         true
     };
 
-    #[cfg(feature = "prover")]
+    #[cfg(any(feature = "prover", feature = "lift-counts-parallel"))]
     let all_ok = if worker_cap == 1 {
         counts
             .chunks_mut(LANES * NUM_MASKS)
@@ -467,7 +467,7 @@ pub fn try_fill_rows_128(
             })
             .reduce(|| true, |a, b| a && b)
     };
-    #[cfg(not(feature = "prover"))]
+    #[cfg(not(any(feature = "prover", feature = "lift-counts-parallel")))]
     let all_ok = {
         let _ = worker_cap;
         counts
@@ -482,6 +482,26 @@ pub fn try_fill_rows_128(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Whether this process can run the SME2 kernel. The skip message goes
+    /// straight to stderr, because libtest hides `eprintln!` output of tests
+    /// that pass. `DOVETAIL_REQUIRE_SME2=1` turns a skip into a failure.
+    fn available_or_skip(test: &str) -> bool {
+        use std::io::Write as _;
+        match std::env::var("DOVETAIL_REQUIRE_SME2").as_deref() {
+            Ok("1") => assert!(available(), "{test}: SME2 BMOPA unavailable or disabled"),
+            Ok("0") | Err(std::env::VarError::NotPresent) => {}
+            _ => panic!("DOVETAIL_REQUIRE_SME2 must be 0, 1 or unset"),
+        }
+        if !available() {
+            writeln!(
+                std::io::stderr(),
+                "skipped {test}: SME2 BMOPA unavailable or disabled"
+            )
+            .unwrap();
+        }
+        available()
+    }
 
     #[test]
     fn row_words_width_predicate_enforces_bridge_limit() {
@@ -503,7 +523,7 @@ mod tests {
                 .wrapping_add(1);
             state
         };
-        let available = sme2_worker_cap().is_some();
+        let available = available_or_skip("row counts against scalar");
         for num_rows in [1_usize, 3, 4, 5, 15, 16, 17] {
             for row_words in [1_usize, 64, 511, 512, 513] {
                 let bits: Vec<u64> = (0..num_rows * row_words).map(|_| next()).collect();
