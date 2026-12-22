@@ -12,7 +12,7 @@ use super::{
     SKIP_SUM_WORDS,
 };
 use crate::basis::{carry, Element, PolyEval, PowerBasis};
-use crate::kernels::x86_rt::{self as rt, Level};
+use crate::kernels::x86_rt as rt;
 use crate::kernels::{
     extend, mixed_points, mixed_slot, SkipAcc, GROUP, GROUPS_PER_BLOCK, MIXED, MIXED_PADDED, PACKS,
     SKIP, TERNARY,
@@ -22,6 +22,7 @@ use crate::primitives::multilinear::eq_table;
 use crate::protocol::Claim;
 use crate::rmfe::PROD_BITS;
 use crate::witness::transpose64;
+use crate::x86_level::{level, Level};
 
 /// The passes of [`Layer`] at the level of this process. It has no value: its functions take the
 /// layer.
@@ -30,7 +31,7 @@ pub(super) enum Isa {}
 impl Isa {
     /// [`Layer::pack_products`].
     pub(super) fn pack_products(layer: &Layer<'_>, claim: &Claim) -> Vec<[F; PROD_BITS]> {
-        pack_products_at(layer, claim, rt::level())
+        pack_products_at(layer, claim, level())
     }
 
     /// [`Layer::skip_sums`].
@@ -41,7 +42,7 @@ impl Isa {
         s: F,
         binary: &[F; GROUP],
     ) -> Vec<F> {
-        skip_sums_at(layer, claim, basis, s, binary, rt::level())
+        skip_sums_at(layer, claim, basis, s, binary, level())
     }
 }
 
@@ -180,7 +181,7 @@ fn pack_products_at(layer: &Layer<'_>, claim: &Claim, level: Level) -> Vec<[F; P
         return layer.pack_products(claim);
     }
     let add_rows = rows::kernel(level);
-    let avx2_vpclmul = level == Level::Avx2 && std::arch::is_x86_feature_detected!("vpclmulqdq");
+    let avx2_vpclmul = level.multiplies_on_ymm();
     let groups_eq = eq_table(&claim.point[SKIP..]);
     let groups = Groups::new(&claim.weights);
     let sums = crate::parallel::map_reduce_with_state(
@@ -258,7 +259,7 @@ fn skip_sums_at(
         .iter()
         .map(|&e| basis.to_poly(e))
         .collect();
-    let avx2_vpclmul = level == Level::Avx2 && std::arch::is_x86_feature_detected!("vpclmulqdq");
+    let avx2_vpclmul = level.multiplies_on_ymm();
     let mixed = crate::parallel::map_reduce_with_state(
         layer.n_tasks(),
         SkipAcc::new,
@@ -314,6 +315,7 @@ mod tests {
     use crate::keccak::BITS;
     use crate::primitives::test_rng::Rng;
     use crate::witness::BLOCK_LEN;
+    use crate::x86_level::check_level_count;
 
     /// Blocks of one layer: random ones, then a zero block, an all-ones block, and blocks with
     /// one bit set in their first word and in their last word.
@@ -377,7 +379,7 @@ mod tests {
             }
         }
         eprintln!("x86_rt: {checked} (block count, level) pairs checked against the layer");
-        rt::check_level_count(checked, 15);
+        check_level_count(checked, 15);
     }
 
     /// With no blocks we check the reduction identity and tail only. With one to three
@@ -433,8 +435,8 @@ mod tests {
             }
         }
         eprintln!("x86_rt: {empty} empty layer checks, {checked} zero block pairs");
-        rt::check_level_count(empty, 3);
-        rt::check_level_count(checked, 9);
+        check_level_count(empty, 3);
+        check_level_count(checked, 9);
     }
 
     /// The level of the process is one this CPU supports, and the passes of [`Isa`] are those
@@ -442,8 +444,8 @@ mod tests {
     #[test]
     fn the_passes_of_the_process_level_match_the_passes_of_the_layer() {
         let mut rng = Rng::new(7753);
-        assert!(rt::level().supported());
-        if rt::level() == Level::Portable {
+        assert!(level().supported());
+        if level() == Level::Portable {
             return;
         }
         let all = blocks(&mut rng, 2);

@@ -107,7 +107,7 @@ pub(crate) fn select(
 }
 
 fn level_for(forced: Option<&str>, strict: bool) -> Level {
-    crate::kernel_level(
+    crate::x86_level::kernel_level(
         LEVEL_VARIABLE,
         forced,
         strict,
@@ -280,6 +280,7 @@ mod tests {
         LEVEL_VARIABLE,
     };
     use crate::primitives::test_rng::Rng;
+    use crate::x86_level::check_level_count;
 
     type Transpose = unsafe fn(&mut [u64; 64]);
 
@@ -289,14 +290,6 @@ mod tests {
             (Level::Avx2, transpose64_avx2),
             (Level::Avx512, transpose64_avx512),
         ]
-    }
-
-    fn check_level_count(checked: usize, expected: usize) {
-        match std::env::var("DOVETAIL_REQUIRE_X86_LEVELS").as_deref() {
-            Ok("1") => assert_eq!(checked, expected, "a required x86 level did not run"),
-            Ok("0") | Err(std::env::VarError::NotPresent) => {}
-            _ => panic!("DOVETAIL_REQUIRE_X86_LEVELS must be 0, 1 or unset"),
-        }
     }
 
     /// Zero, all ones, the identity and its mirror, one full row, one full column, the two

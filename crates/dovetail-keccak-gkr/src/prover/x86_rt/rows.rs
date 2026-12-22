@@ -5,7 +5,7 @@
 //! 256-bit AVX2 `[__m256i; 2]` vector XORs for each 64-byte `ProductChunk`.
 
 use super::{Groups, ProductChunk, DIGIT_BITS, FIELD_BITS, PAYLOADS};
-use crate::kernels::x86_rt::Level;
+use crate::x86_level::Level;
 
 type AddRowsChunk = unsafe fn(
     &Groups,
@@ -525,6 +525,6 @@ mod tests {
             assert!(agrees(kernel(level)), "{}", level.name());
             checked += 1;
         }
-        crate::kernels::x86_rt::check_level_count(checked, 3);
+        crate::x86_level::check_level_count(checked, 3);
     }
 }

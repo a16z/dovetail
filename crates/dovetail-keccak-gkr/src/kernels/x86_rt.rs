@@ -8,120 +8,13 @@
 //!   carry-less multiply can run;
 //! * `pclmul`: the products and the weighted sums on PCLMULQDQ, two packs to a 128-bit register;
 //! * `avx2`: the same kernels compiled for AVX2 and PCLMULQDQ. AVX2 has no carry-less multiply of
-//!   its own, so the products stay on 128-bit registers and AVX2 serves the loops around them;
+//!   its own, so the products stay on 128-bit registers and AVX2 serves the loops around them. A
+//!   CPU that also has VPCLMULQDQ runs the `*_vpclmul` forms, four packs to a 256-bit register;
 //! * `avx512`: the wide kernels of the compile-time module, on AVX-512F, AVX-512BW, VPCLMULQDQ
 //!   and GFNI, eight packs to a register.
 //!
-//! All levels agree bit for bit. [`level`] reads the choice once: the best level the CPU
-//! supports, or the one [`LEVEL_VARIABLE`] names. The callers take it once per pass and enter
-//! one kernel per block, so no product asks the CPU anything.
-
-use std::sync::OnceLock;
-
-/// Optional level for tests and same-machine comparisons. See [`level`].
-pub const LEVEL_VARIABLE: &str = "DOVETAIL_KECCAK_GKR_KERNELS";
-
-/// A set of kernels, in increasing order of what it asks of the CPU.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Level {
-    /// No CPU feature beyond the build's own.
-    Portable,
-    /// PCLMULQDQ.
-    Pclmul,
-    /// AVX2 and PCLMULQDQ.
-    Avx2,
-    /// AVX-512F, AVX-512BW, VPCLMULQDQ, GFNI and PCLMULQDQ.
-    Avx512,
-}
-
-impl Level {
-    /// Every level, the least demanding first.
-    pub const ALL: [Self; 4] = [Self::Portable, Self::Pclmul, Self::Avx2, Self::Avx512];
-
-    /// The value of [`LEVEL_VARIABLE`] that names the level.
-    pub const fn name(self) -> &'static str {
-        match self {
-            Self::Portable => "portable",
-            Self::Pclmul => "pclmul",
-            Self::Avx2 => "avx2",
-            Self::Avx512 => "avx512",
-        }
-    }
-
-    /// The CPU features the level's kernels are compiled for.
-    pub const fn features(self) -> &'static str {
-        match self {
-            Self::Portable => "none",
-            Self::Pclmul => "pclmulqdq",
-            Self::Avx2 => "avx2, pclmulqdq",
-            Self::Avx512 => "avx512f, avx512bw, vpclmulqdq, gfni, pclmulqdq",
-        }
-    }
-
-    /// Whether this CPU, under this operating system, has every feature of the level.
-    pub fn supported(self) -> bool {
-        let pclmul = std::arch::is_x86_feature_detected!("pclmulqdq");
-        match self {
-            Self::Portable => true,
-            Self::Pclmul => pclmul,
-            Self::Avx2 => pclmul && std::arch::is_x86_feature_detected!("avx2"),
-            Self::Avx512 => {
-                pclmul
-                    && std::arch::is_x86_feature_detected!("avx512f")
-                    && std::arch::is_x86_feature_detected!("avx512bw")
-                    && std::arch::is_x86_feature_detected!("vpclmulqdq")
-                    && std::arch::is_x86_feature_detected!("gfni")
-            }
-        }
-    }
-}
-
-/// The level a process runs: the one `forced` names when it is given, else the most demanding
-/// one that `supported` admits.
-///
-/// # Errors
-/// A forced value that names no level, or names one that `supported` does not admit.
-pub fn select(forced: Option<&str>, supported: impl Fn(Level) -> bool) -> Result<Level, String> {
-    let Some(name) = forced else {
-        return Ok(Level::ALL
-            .into_iter()
-            .rev()
-            .find(|&level| supported(level))
-            .unwrap_or(Level::Portable));
-    };
-    let Some(level) = Level::ALL.into_iter().find(|level| level.name() == name) else {
-        return Err(format!(
-            "{LEVEL_VARIABLE}={name}: not one of portable, pclmul, avx2, avx512"
-        ));
-    };
-    if supported(level) {
-        Ok(level)
-    } else {
-        Err(format!(
-            "{LEVEL_VARIABLE}={name}: this CPU lacks a feature the level needs ({})",
-            level.features()
-        ))
-    }
-}
-
-fn level_for(forced: Option<&str>, strict: bool) -> Level {
-    crate::kernel_level(
-        LEVEL_VARIABLE,
-        forced,
-        strict,
-        |name| select(name, Level::supported),
-        Level::Portable,
-    )
-}
-
-/// The process caches the detected level unless a supported override is set.
-///
-/// # Panics
-/// In unit tests only, an invalid or unsupported override panics.
-pub fn level() -> Level {
-    static LEVEL: OnceLock<Level> = OnceLock::new();
-    *LEVEL.get_or_init(|| level_for(None, cfg!(test)))
-}
+//! All levels agree bit for bit. The callers take [`crate::x86_level::level`] once per pass and
+//! enter one kernel per block, so no product asks the CPU anything.
 
 /// The kernels on 128-bit registers, compiled for one feature set.
 macro_rules! narrow_kernels {
@@ -730,15 +623,6 @@ pub mod avx512 {
                 }
             }
         }
-    }
-}
-
-#[cfg(test)]
-pub(crate) fn check_level_count(checked: usize, expected: usize) {
-    match std::env::var("DOVETAIL_REQUIRE_X86_LEVELS").as_deref() {
-        Ok("1") => assert_eq!(checked, expected, "a required x86 level did not run"),
-        Ok("0") | Err(std::env::VarError::NotPresent) => {}
-        _ => panic!("DOVETAIL_REQUIRE_X86_LEVELS must be 0, 1 or unset"),
     }
 }
 

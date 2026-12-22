@@ -21,11 +21,12 @@ use crate::primitives::field::{Unreduced, F};
 use crate::primitives::multilinear::eq_table;
 use crate::rmfe::RMFE;
 use crate::witness::BLOCK_WORDS;
+#[cfg(target_arch = "x86_64")]
+use crate::x86_level::level;
+
+use super::KECCAK_ROW_BITS as ROW_BITS;
 
 pub(super) type Element = [u64; 2];
-
-/// Positions in one Keccak row: five lanes of 64 bits.
-const ROW_BITS: usize = 320;
 
 /// Precompute standard-basis byte lookup tables (`16` tables = 64 KiB total) for
 /// `sum_{q=0}^{GROUP-1} eval(embed(u16_q), s) * fold[q]`.
@@ -50,12 +51,12 @@ pub(super) fn build_table_fold_bytes(s: F, rhos: &[F]) -> Vec<[Element; 256]> {
     tables
 }
 
-/// Fold positions `start..start + 320` of a block, all four groups, into planar `(lo, hi)`
+/// Fold positions `start..start + ROW_BITS` of a block, all four groups, into planar `(lo, hi)`
 /// slices.
 ///
 /// # Panics
 /// Panics unless `block` holds every position read and each of the eight `dst` slices has
-/// exactly 320 words.
+/// exactly `ROW_BITS` words.
 pub(super) fn fold_keccak_row_groups(
     block: &[u64],
     start: usize,
@@ -95,9 +96,10 @@ pub(super) fn fold_keccak_row_groups(
     }
 
     #[cfg(target_arch = "x86_64")]
-    // SAFETY: the assertions above establish the lengths of `block` and `dst`.
+    // SAFETY: the CPU supports the level that `level` returns, and the assertions above
+    // establish the lengths of `block` and `dst`.
     unsafe {
-        x86::fold_keccak_row_groups(block, start, tables, dst);
+        x86::fold_keccak_row_groups(level(), block, start, tables, dst);
     }
 
     #[cfg(not(any(aarch64_neon_le, target_arch = "x86_64")))]
@@ -162,9 +164,10 @@ pub(super) fn fold_row_planes(
         return;
     }
     #[cfg(target_arch = "x86_64")]
-    // SAFETY: the assertion above bounds `len` by every slice.
+    // SAFETY: the CPU supports the level that `level` returns, and the assertion above bounds
+    // `len` by every slice.
     unsafe {
-        x86::fold_row_planes(dst, lo, hi, rho, len);
+        x86::fold_row_planes(level(), dst, lo, hi, rho, len);
     }
     #[cfg(not(target_arch = "x86_64"))]
     fold_row_planes_portable(dst, lo, hi, rho, len);
@@ -230,10 +233,23 @@ pub(super) fn chi_lane_dots(
         return;
     }
     #[cfg(target_arch = "x86_64")]
-    // SAFETY: the assertion above bounds `width` by every slice.
+    // SAFETY: the CPU supports the level that `level` returns, and the assertion above bounds
+    // `width` by every slice.
     unsafe {
         x86::chi_lane_dots(
-            zero, infinity, endpoint, weights, constant, a0, a1, b0, b1, kappa, width, direct,
+            level(),
+            zero,
+            infinity,
+            endpoint,
+            weights,
+            constant,
+            a0,
+            a1,
+            b0,
+            b1,
+            kappa,
+            width,
+            direct,
         );
     }
     #[cfg(not(target_arch = "x86_64"))]

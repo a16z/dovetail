@@ -2,8 +2,9 @@ use super::super::{
     embed_portable, extend, mixed_slot, products_portable, skip_row_portable, SkipAcc, BLOCK_WORDS,
     FIELD_WORDS, MIXED, MIXED_PADDED, PACKS,
 };
-use super::{avx2, avx512, pclmul, select, Level, LEVEL_VARIABLE};
+use super::{avx2, avx512, pclmul};
 use crate::primitives::test_rng::Rng;
+use crate::x86_level::{check_level_count, Level};
 
 type Embed = unsafe fn(&[u64; BLOCK_WORDS]) -> [u32; PACKS];
 type Products = unsafe fn(&[u32; PACKS], &[u32; PACKS], &[u32; PACKS]) -> [u64; PACKS];
@@ -162,7 +163,7 @@ fn kernels_of_every_supported_level_match_the_portable_ones() {
         checked += 1;
     }
     eprintln!("x86_rt: {checked} levels checked against the portable kernels");
-    super::check_level_count(checked, 3);
+    check_level_count(checked, 3);
 }
 
 /// The portable skip row is not vacuous on the cases: some slot is nonzero.
@@ -271,44 +272,4 @@ fn a_kernel_wrong_in_one_bit_fails_the_comparison() {
             .collect();
         assert_eq!(differing, [at]);
     }
-}
-
-#[test]
-#[should_panic(expected = "DOVETAIL_KECCAK_GKR_KERNELS=nonsense")]
-fn unknown_override_panics_in_tests() {
-    super::level_for(Some("nonsense"), true);
-}
-
-#[test]
-fn selection_takes_the_best_supported_level_and_refuses_a_forced_one_it_lacks() {
-    let up_to = |top: Level| move |level: Level| (level as usize) <= (top as usize);
-    for top in Level::ALL {
-        assert_eq!(select(None, up_to(top)), Ok(top));
-        for forced in Level::ALL {
-            let got = select(Some(forced.name()), up_to(top));
-            if (forced as usize) <= (top as usize) {
-                assert_eq!(got, Ok(forced));
-            } else {
-                let error = got.unwrap_err();
-                assert!(error.contains(LEVEL_VARIABLE) && error.contains(forced.name()));
-            }
-        }
-    }
-    // A CPU with AVX-512 but without GFNI or VPCLMULQDQ does not reach the wide level.
-    assert_eq!(
-        select(None, |level| level != Level::Avx512),
-        Ok(Level::Avx2)
-    );
-    // AVX2 without a carry-less multiply leaves the portable level only.
-    assert_eq!(
-        select(None, |level| level == Level::Portable),
-        Ok(Level::Portable)
-    );
-    for name in ["", "AVX2", "avx-512", "native", "auto", "portable "] {
-        let fallback = super::level_for(Some(name), false);
-        assert_eq!(Ok(fallback), select(None, Level::supported));
-        assert!(select(Some(name), |_| true).is_err(), "{name:?}");
-    }
-    assert!(Level::Portable.supported());
-    assert!(select(None, Level::supported).is_ok());
 }

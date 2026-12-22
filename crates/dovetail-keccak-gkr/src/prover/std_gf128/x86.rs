@@ -17,77 +17,35 @@ use core::arch::x86_64::{
     _mm_setzero_si128, _mm_storeu_si128, _mm_ternarylogic_epi64, _mm_unpackhi_epi64,
     _mm_unpacklo_epi64, _mm_xor_si128,
 };
-use std::sync::OnceLock;
 
 use crate::kernels::{GROUP, GROUPS_PER_BLOCK};
 use crate::primitives::field::{Unreduced, F};
+use crate::x86_level::Level;
 
 use super::{chi_lane_dots_portable, fold_row_planes_portable, Element, ROW_BITS};
 
 const TILE_BITS: usize = 64;
 const GF128_POLY: i64 = 0x87;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum StdLevel {
-    Portable,
-    Pclmul,
-    Avx2Pclmul,
-    Avx2Vpclmul,
-    Avx512,
-}
-
-fn detect_level() -> StdLevel {
-    static LEVEL: OnceLock<StdLevel> = OnceLock::new();
-    *LEVEL.get_or_init(|| {
-        let has_pclmul = std::arch::is_x86_feature_detected!("pclmulqdq");
-        let has_avx2 = std::arch::is_x86_feature_detected!("avx2");
-        let has_vpclmul = std::arch::is_x86_feature_detected!("vpclmulqdq");
-        let has_avx512 = has_pclmul
-            && has_vpclmul
-            && std::arch::is_x86_feature_detected!("avx512f")
-            && std::arch::is_x86_feature_detected!("avx512bw")
-            && std::arch::is_x86_feature_detected!("avx512vl");
-        match std::env::var("DOVETAIL_KECCAK_GKR_KERNELS").ok().as_deref() {
-            Some("portable") => StdLevel::Portable,
-            Some("pclmul") if has_pclmul => StdLevel::Pclmul,
-            Some("avx2") if has_avx2 && has_vpclmul => StdLevel::Avx2Vpclmul,
-            Some("avx2") if has_avx2 && has_pclmul => StdLevel::Avx2Pclmul,
-            Some("avx512") if has_avx512 => StdLevel::Avx512,
-            _ => {
-                if has_avx512 {
-                    StdLevel::Avx512
-                } else if has_avx2 && has_vpclmul {
-                    StdLevel::Avx2Vpclmul
-                } else if has_avx2 && has_pclmul {
-                    StdLevel::Avx2Pclmul
-                } else if has_pclmul {
-                    StdLevel::Pclmul
-                } else {
-                    StdLevel::Portable
-                }
-            }
-        }
-    })
-}
-
-/// [`super::fold_keccak_row_groups`] on the detected level.
+/// [`super::fold_keccak_row_groups`] with the kernels of `level`.
 ///
 /// # Safety
-/// `block` must hold positions `start..start + ROW_BITS`, eight words each, and every `dst`
-/// slice at least `ROW_BITS` words. No pointer needs more than `u64` alignment.
+/// The CPU must support `level`. `block` must hold positions `start..start + ROW_BITS`, eight
+/// words each, and every `dst` slice at least `ROW_BITS` words. No pointer needs more than
+/// `u64` alignment.
 pub(super) unsafe fn fold_keccak_row_groups(
+    level: Level,
     block: &[u64],
     start: usize,
     tables: &[[Element; 256]; 2 * GROUP],
     dst: [(&mut [u64], &mut [u64]); GROUPS_PER_BLOCK],
 ) {
-    match detect_level() {
-        StdLevel::Avx512 => {
-            // SAFETY: `detect_level` found AVX-512F and AVX-512VL, and the caller provides the
-            // lengths.
+    match level {
+        Level::Avx512 => {
+            // SAFETY: the caller provides the level's AVX-512F and AVX-512VL, and the lengths.
             unsafe { fold_rows_avx512vl(block, start, tables, dst) }
         }
-        StdLevel::Avx2Vpclmul | StdLevel::Avx2Pclmul | StdLevel::Pclmul | StdLevel::Portable => {
+        Level::Avx2 | Level::Pclmul | Level::Portable => {
             // SAFETY: every x86-64 CPU has SSE2, and the caller provides the lengths.
             unsafe { fold_rows_sse2(block, start, tables, dst) }
         }
@@ -214,40 +172,42 @@ unsafe fn fold_rows_sse2(
     }
 }
 
-/// [`super::fold_row_planes`] on the detected level.
+/// [`super::fold_row_planes`] with the kernels of `level`.
 ///
 /// # Safety
-/// `len` must be at most the length of each of the six planes.
+/// The CPU must support `level`, and `len` must be at most the length of each of the six planes.
 pub(super) unsafe fn fold_row_planes(
+    level: Level,
     dst: (&mut [u64], &mut [u64]),
     lo: (&[u64], &[u64]),
     hi: (&[u64], &[u64]),
     rho: F,
     len: usize,
 ) {
-    match detect_level() {
-        StdLevel::Avx512 => {
-            // SAFETY: `detect_level` found AVX-512F + BW + VL + VPCLMULQDQ, and the caller bounds the length.
+    match level {
+        Level::Avx512 => {
+            // SAFETY: the caller provides the level's features and bounds the length.
             unsafe { avx512::fold_row_planes(dst, lo, hi, rho, len) }
         }
-        StdLevel::Avx2Vpclmul => {
-            // SAFETY: `detect_level` found AVX2 + VPCLMULQDQ, and the caller bounds the length.
+        Level::Avx2 if level.multiplies_on_ymm() => {
+            // SAFETY: the caller provides AVX2 and bounds the length; the guard found VPCLMULQDQ.
             unsafe { avx2_vpclmul::fold_row_planes(dst, lo, hi, rho, len) }
         }
-        StdLevel::Avx2Pclmul | StdLevel::Pclmul => {
-            // SAFETY: `detect_level` found PCLMULQDQ, and the caller bounds the length.
+        Level::Avx2 | Level::Pclmul => {
+            // SAFETY: both levels include PCLMULQDQ, and the caller bounds the length.
             unsafe { pclmul::fold_row_planes(dst, lo, hi, rho, len) }
         }
-        StdLevel::Portable => fold_row_planes_portable(dst, lo, hi, rho, len),
+        Level::Portable => fold_row_planes_portable(dst, lo, hi, rho, len),
     }
 }
 
-/// [`super::chi_lane_dots`] on the detected level.
+/// [`super::chi_lane_dots`] with the kernels of `level`.
 ///
 /// # Safety
-/// `width` must be at most the length of each of the twelve planes.
+/// The CPU must support `level`, and `width` must be at most the length of each of the twelve planes.
 #[allow(clippy::too_many_arguments)]
 pub(super) unsafe fn chi_lane_dots(
+    level: Level,
     zero: &mut Unreduced,
     infinity: &mut Unreduced,
     endpoint: &mut Unreduced,
@@ -261,9 +221,9 @@ pub(super) unsafe fn chi_lane_dots(
     width: usize,
     direct: bool,
 ) {
-    match detect_level() {
-        StdLevel::Avx512 => {
-            // SAFETY: `detect_level` found AVX-512F + BW + VL + VPCLMULQDQ, and the caller bounds the length.
+    match level {
+        Level::Avx512 => {
+            // SAFETY: the caller provides the level's features and bounds the length.
             unsafe {
                 avx512::chi_lane_dots(
                     zero, infinity, endpoint, weights, constant, a0, a1, b0, b1, kappa, width,
@@ -271,8 +231,8 @@ pub(super) unsafe fn chi_lane_dots(
                 );
             }
         }
-        StdLevel::Avx2Vpclmul => {
-            // SAFETY: `detect_level` found AVX2 + VPCLMULQDQ, and the caller bounds the length.
+        Level::Avx2 if level.multiplies_on_ymm() => {
+            // SAFETY: the caller provides AVX2 and bounds the length; the guard found VPCLMULQDQ.
             unsafe {
                 avx2_vpclmul::chi_lane_dots(
                     zero, infinity, endpoint, weights, constant, a0, a1, b0, b1, kappa, width,
@@ -280,8 +240,8 @@ pub(super) unsafe fn chi_lane_dots(
                 );
             }
         }
-        StdLevel::Avx2Pclmul | StdLevel::Pclmul => {
-            // SAFETY: `detect_level` found PCLMULQDQ, and the caller bounds the length.
+        Level::Avx2 | Level::Pclmul => {
+            // SAFETY: both levels include PCLMULQDQ, and the caller bounds the length.
             unsafe {
                 pclmul::chi_lane_dots(
                     zero, infinity, endpoint, weights, constant, a0, a1, b0, b1, kappa, width,
@@ -289,7 +249,7 @@ pub(super) unsafe fn chi_lane_dots(
                 );
             }
         }
-        StdLevel::Portable => chi_lane_dots_portable(
+        Level::Portable => chi_lane_dots_portable(
             zero, infinity, endpoint, weights, constant, a0, a1, b0, b1, kappa, width, direct,
         ),
     }
