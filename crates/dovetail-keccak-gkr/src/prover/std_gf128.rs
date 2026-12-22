@@ -5,7 +5,7 @@
 //! two per element:
 //! - `AArch64`: 2-wide NEON `pmull` + 32 KiB L1-tiled `veor3q_u64` table folding.
 //! - `x86_64`: 8-wide AVX-512 `vpclmulqdq`, 2-wide AVX2 `vpclmulqdq`, 1-wide `pclmulqdq`, and
-//!   16 KiB L1-tiled `Tables` folding (fits Zen 4's 32 KiB L1D), with `vpternlogq` on AVX-512.
+//!   `Tables` folding by GFNI bit matrices on AVX-512, else by 16 KiB L1-tiled byte tables.
 
 #![allow(
     clippy::similar_names,
@@ -28,9 +28,28 @@ use super::KECCAK_ROW_BITS as ROW_BITS;
 
 pub(super) type Element = [u64; 2];
 
-/// Precompute standard-basis byte lookup tables (`16` tables = 64 KiB total) for
+/// The `GF(2)`-linear map that folds a group's sixteen bytes to
 /// `sum_{q=0}^{GROUP-1} eval(embed(u16_q), s) * fold[q]`.
-pub(super) fn build_table_fold_bytes(s: F, rhos: &[F]) -> Vec<[Element; 256]> {
+pub(super) struct FoldTables {
+    /// The image of every value of each input byte, in the standard basis: 64 KiB in all.
+    bytes: Box<[[Element; 256]; 2 * GROUP]>,
+    /// The same map as bit matrices.
+    #[cfg(target_arch = "x86_64")]
+    matrices: x86::Matrices,
+}
+
+impl FoldTables {
+    pub(super) fn new(s: F, rhos: &[F]) -> Self {
+        let bytes = fold_bytes(s, rhos);
+        Self {
+            #[cfg(target_arch = "x86_64")]
+            matrices: x86::matrices(&bytes),
+            bytes,
+        }
+    }
+}
+
+fn fold_bytes(s: F, rhos: &[F]) -> Box<[[Element; 256]; 2 * GROUP]> {
     let fold = eq_table(rhos);
     let eval = PolyEval::new(s, 4);
     let mut tables = vec![[[0_u64; 2]; 256]; 2 * GROUP];
@@ -48,7 +67,7 @@ pub(super) fn build_table_fold_bytes(s: F, rhos: &[F]) -> Vec<[Element; 256]> {
             }
         }
     }
-    tables
+    tables.try_into().expect("2 * GROUP byte tables")
 }
 
 /// Fold positions `start..start + ROW_BITS` of a block, all four groups, into planar `(lo, hi)`
@@ -60,7 +79,7 @@ pub(super) fn build_table_fold_bytes(s: F, rhos: &[F]) -> Vec<[Element; 256]> {
 pub(super) fn fold_keccak_row_groups(
     block: &[u64],
     start: usize,
-    tables: &[[Element; 256]; 2 * GROUP],
+    tables: &FoldTables,
     dst: [(&mut [u64], &mut [u64]); GROUPS_PER_BLOCK],
 ) {
     const _: () = assert!(GROUP == 8 && GROUPS_PER_BLOCK == 4 && BLOCK_WORDS == 8);
@@ -84,14 +103,14 @@ pub(super) fn fold_keccak_row_groups(
             // SAFETY: `sha3` was detected above, and the assertions above establish the
             // lengths of `block` and `dst`.
             unsafe {
-                neon::fold_keccak_row_groups_sha3(block, start, tables, dst);
+                neon::fold_keccak_row_groups_sha3(block, start, &tables.bytes, dst);
             }
             return;
         }
         // SAFETY: this cfg enables NEON, and the assertions above establish the lengths of
         // `block` and `dst`.
         unsafe {
-            neon::fold_keccak_row_groups_neon(block, start, tables, dst);
+            neon::fold_keccak_row_groups_neon(block, start, &tables.bytes, dst);
         }
     }
 
@@ -110,12 +129,12 @@ pub(super) fn fold_keccak_row_groups(
 fn fold_keccak_row_groups_portable(
     block: &[u64],
     start: usize,
-    tables: &[[Element; 256]; 2 * GROUP],
+    tables: &FoldTables,
     dst: [(&mut [u64], &mut [u64]); GROUPS_PER_BLOCK],
 ) {
     let mut tmp = [[[0_u64; 2]; ROW_BITS]; GROUPS_PER_BLOCK];
     for wi in 0..2 {
-        let t = &tables[8 * wi..8 * wi + 8];
+        let t = &tables.bytes[8 * wi..8 * wi + 8];
         for j_off in 0..ROW_BITS {
             let base = (start + j_off) * 8;
             for grp in 0..GROUPS_PER_BLOCK {

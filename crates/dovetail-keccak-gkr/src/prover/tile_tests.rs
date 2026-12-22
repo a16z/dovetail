@@ -65,8 +65,7 @@ fn table_fold_bytes_matches_embed_fold_group_and_reduce() {
     let eval = PolyEval::new(s, 4);
     let rhos: Vec<F> = (0..SKIP).map(|_| rng.ext()).collect();
     let fold = eq_table(&rhos);
-    let byte_tables_vec = std_gf128::build_table_fold_bytes(s, &rhos);
-    let byte_tables: &[[Element; 256]; 2 * GROUP] = byte_tables_vec.as_slice().try_into().unwrap();
+    let tables = std_gf128::FoldTables::new(s, &rhos);
     let block: Vec<u64> = (0..BITS * BLOCK_WORDS).map(|_| rng.next_u64()).collect();
     let mut out_lo = vec![[0_u64; KECCAK_ROW_BITS]; crate::kernels::GROUPS_PER_BLOCK];
     let mut out_hi = vec![[0_u64; KECCAK_ROW_BITS]; crate::kernels::GROUPS_PER_BLOCK];
@@ -76,12 +75,7 @@ fn table_fold_bytes_matches_embed_fold_group_and_reduce() {
     let [h0, h1, h2, h3] = out_hi.as_mut_slice() else {
         unreachable!()
     };
-    std_gf128::fold_keccak_row_groups(
-        &block,
-        0,
-        byte_tables,
-        [(l0, h0), (l1, h1), (l2, h2), (l3, h3)],
-    );
+    std_gf128::fold_keccak_row_groups(&block, 0, &tables, [(l0, h0), (l1, h1), (l2, h2), (l3, h3)]);
     for j in 0..KECCAK_ROW_BITS {
         let bw: [u64; BLOCK_WORDS] = block[j * BLOCK_WORDS..(j + 1) * BLOCK_WORDS]
             .try_into()

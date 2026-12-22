@@ -8,8 +8,7 @@ use crate::primitives::test_rng::Rng;
 
 type Planes<'a> = (&'a [u64], &'a [u64]);
 type PlanesMut<'a> = (&'a mut [u64], &'a mut [u64]);
-type FoldRowGroups =
-    unsafe fn(&[u64], usize, &[[Element; 256]; 2 * GROUP], [PlanesMut<'_>; GROUPS_PER_BLOCK]);
+type FoldRowGroups = unsafe fn(&[u64], usize, &FoldTables, [PlanesMut<'_>; GROUPS_PER_BLOCK]);
 type FoldRowPlanes = unsafe fn(PlanesMut<'_>, Planes<'_>, Planes<'_>, F, usize);
 type ChiLaneDots = unsafe fn(
     &mut Unreduced,
@@ -85,7 +84,10 @@ fn arch_kernels() -> Vec<Kernels> {
 fn arch_kernels() -> Vec<Kernels> {
     vec![Kernels {
         name: "neon",
-        fold_row_groups: neon::fold_keccak_row_groups_neon,
+        // SAFETY: this cfg enables NEON, and the tests pass whole rows.
+        fold_row_groups: |block, start, tables, dst| unsafe {
+            neon::fold_keccak_row_groups_neon(block, start, &tables.bytes, dst);
+        },
         fold_row_planes: fold_row_planes_portable,
         chi_lane_dots: chi_lane_dots_portable,
     }]
@@ -244,8 +246,7 @@ fn every_form_folds_a_block_like_the_bitwise_field() {
     let s = rng.ext();
     let rhos: [F; SKIP] = std::array::from_fn(|_| rng.ext());
     let contributions = bit_contributions(s, &rhos);
-    let tables = build_table_fold_bytes(s, &rhos);
-    let tables = tables.as_slice().try_into().unwrap();
+    let tables = FoldTables::new(s, &rhos);
     let block: Vec<u64> = (0..BLOCK_ROWS * ROW_BITS * BLOCK_WORDS)
         .map(|_| rng.next_u64())
         .collect();
@@ -269,7 +270,7 @@ fn every_form_folds_a_block_like_the_bitwise_field() {
             // SAFETY: `kernels` returns forms this CPU runs, the block holds the row and every
             // destination is one row long.
             unsafe {
-                (kernel.fold_row_groups)(&block, start, tables, row_planes(&mut lo, &mut hi));
+                (kernel.fold_row_groups)(&block, start, &tables, row_planes(&mut lo, &mut hi));
             }
             for (group, planes) in lo.iter().zip(&hi).enumerate() {
                 let got: Vec<u128> = (0..ROW_BITS)
@@ -287,14 +288,14 @@ fn every_form_folds_a_block_like_the_bitwise_field() {
 
 /// Fold one row with `block_words` words of block and a last plane of `plane_words` words.
 fn fold_with_lengths(block_words: usize, start: usize, plane_words: usize) {
-    let tables = build_table_fold_bytes(F::ONE, &[F::ONE; SKIP]);
+    let tables = FoldTables::new(F::ONE, &[F::ONE; SKIP]);
     let block = vec![0u64; block_words];
     // The buffers hold whole rows, so a missing check would not corrupt memory here.
     let (mut lo, mut hi) = ([[0u64; ROW_BITS]; 4], [[0u64; ROW_BITS]; 4]);
     let mut dst = row_planes(&mut lo, &mut hi);
     let last = std::mem::take(&mut dst[3].1);
     dst[3].1 = &mut last[..plane_words];
-    fold_keccak_row_groups(&block, start, tables.as_slice().try_into().unwrap(), dst);
+    fold_keccak_row_groups(&block, start, &tables, dst);
 }
 
 #[test]

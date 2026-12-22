@@ -9,11 +9,12 @@
 use core::arch::x86_64::{
     __m128i, __m256i, __m512i, _mm256_bslli_epi128, _mm256_bsrli_epi128, _mm256_clmulepi64_epi128,
     _mm256_extracti128_si256, _mm256_set1_epi64x, _mm256_set_m128i, _mm256_setzero_si256,
-    _mm256_xor_si256, _mm512_castsi512_si256, _mm512_clmulepi64_epi128, _mm512_extracti64x4_epi64,
+    _mm256_xor_si256, _mm512_castsi512_si128, _mm512_castsi512_si256, _mm512_clmulepi64_epi128,
+    _mm512_extracti32x4_epi32, _mm512_extracti64x4_epi64, _mm512_gf2p8affine_epi64_epi8,
     _mm512_loadu_si512, _mm512_set1_epi64, _mm512_setzero_si512, _mm512_storeu_si512,
-    _mm512_ternarylogic_epi64, _mm512_unpackhi_epi64, _mm512_unpacklo_epi64, _mm512_xor_si512,
-    _mm_bslli_si128, _mm_bsrli_si128, _mm_clmulepi64_si128, _mm_loadu_si128, _mm_set1_epi64x,
-    _mm_set_epi64x, _mm_setzero_si128, _mm_storeu_si128, _mm_ternarylogic_epi64,
+    _mm512_ternarylogic_epi64, _mm512_unpackhi_epi64, _mm512_unpackhi_epi8, _mm512_unpacklo_epi64,
+    _mm512_unpacklo_epi8, _mm512_xor_si512, _mm_bslli_si128, _mm_bsrli_si128, _mm_clmulepi64_si128,
+    _mm_loadu_si128, _mm_set1_epi64x, _mm_set_epi64x, _mm_setzero_si128, _mm_storeu_si128,
     _mm_unpackhi_epi64, _mm_unpacklo_epi64, _mm_xor_si128,
 };
 
@@ -21,7 +22,7 @@ use crate::kernels::{GROUP, GROUPS_PER_BLOCK};
 use crate::primitives::field::{Unreduced, F};
 use crate::x86_level::Level;
 
-use super::{chi_lane_dots_portable, fold_row_planes_portable, Element, ROW_BITS};
+use super::{chi_lane_dots_portable, fold_row_planes_portable, Element, FoldTables, ROW_BITS};
 
 const TILE_BITS: usize = 64;
 const GF128_POLY: i64 = 0x87;
@@ -36,83 +37,158 @@ pub(super) unsafe fn fold_keccak_row_groups(
     level: Level,
     block: &[u64],
     start: usize,
-    tables: &[[Element; 256]; 2 * GROUP],
+    tables: &FoldTables,
     dst: [(&mut [u64], &mut [u64]); GROUPS_PER_BLOCK],
 ) {
     match level {
         Level::Avx512 => {
-            // SAFETY: the caller provides the level's AVX-512F and AVX-512VL, and the lengths.
-            unsafe { fold_rows_avx512vl(block, start, tables, dst) }
+            // SAFETY: the caller provides the level's features and the lengths.
+            unsafe { fold_rows_gfni(block, start, &tables.matrices, dst) }
         }
         Level::Avx2 | Level::Pclmul | Level::Portable => {
             // SAFETY: every x86-64 CPU has SSE2, and the caller provides the lengths.
-            unsafe { fold_rows_sse2(block, start, tables, dst) }
+            unsafe { fold_rows_sse2(block, start, &tables.bytes, dst) }
+        }
+    }
+}
+
+/// The sixteen output bytes of a row fold, each as the sixteen `vgf2p8affineqb` matrices that
+/// take the input bytes to it.
+pub(super) type Matrices = [[u64; 16]; 16];
+
+/// The matrices of the map whose byte tables are `tables`.
+pub(super) fn matrices(tables: &[[Element; 256]; 2 * GROUP]) -> Matrices {
+    let mut matrices = [[0; 16]; 16];
+    for (input, table) in tables.iter().enumerate() {
+        let images: [[u8; 16]; 8] = std::array::from_fn(|bit| {
+            let [lo, hi] = table[1 << bit];
+            (u128::from(lo) | u128::from(hi) << 64).to_le_bytes()
+        });
+        for (output, matrix) in matrices.iter_mut().enumerate() {
+            // Byte `i` is the image of input bit `i`. The instruction wants byte `7 - o` to
+            // select the input bits that output bit `o` sums.
+            let columns = u64::from_le_bytes(images.map(|image| image[output]));
+            matrix[input] = transpose_bits(columns).swap_bytes();
+        }
+    }
+    matrices
+}
+
+/// Move bit `8 * i + j` to bit `8 * j + i`.
+fn transpose_bits(mut x: u64) -> u64 {
+    for (shift, mask) in [
+        (7, 0x00aa_00aa_00aa_00aa),
+        (14, 0x0000_cccc_0000_cccc),
+        (28, 0x0000_0000_f0f0_f0f0),
+    ] {
+        let swap = (x ^ x >> shift) & mask;
+        x ^= swap ^ swap << shift;
+    }
+    x
+}
+
+/// Interleave, in each 128-bit lane, the bytes of the first eight registers with those of the
+/// last eight. The byte at place `p` of register `r` has the index `16 * r + p`, and this rotates
+/// the eight bits of that index by one.
+#[target_feature(enable = "avx512f,avx512bw")]
+#[inline]
+fn interleave_bytes(r: &[__m512i; 16]) -> [__m512i; 16] {
+    [
+        _mm512_unpacklo_epi8(r[0], r[8]),
+        _mm512_unpackhi_epi8(r[0], r[8]),
+        _mm512_unpacklo_epi8(r[1], r[9]),
+        _mm512_unpackhi_epi8(r[1], r[9]),
+        _mm512_unpacklo_epi8(r[2], r[10]),
+        _mm512_unpackhi_epi8(r[2], r[10]),
+        _mm512_unpacklo_epi8(r[3], r[11]),
+        _mm512_unpackhi_epi8(r[3], r[11]),
+        _mm512_unpacklo_epi8(r[4], r[12]),
+        _mm512_unpackhi_epi8(r[4], r[12]),
+        _mm512_unpacklo_epi8(r[5], r[13]),
+        _mm512_unpackhi_epi8(r[5], r[13]),
+        _mm512_unpacklo_epi8(r[6], r[14]),
+        _mm512_unpackhi_epi8(r[6], r[14]),
+        _mm512_unpacklo_epi8(r[7], r[15]),
+        _mm512_unpackhi_epi8(r[7], r[15]),
+    ]
+}
+
+/// Transpose, in each 128-bit lane, the 16 x 16 bytes whose row `i` is register `i`: rotate the
+/// index bits by four.
+#[target_feature(enable = "avx512f,avx512bw")]
+#[inline]
+fn transpose_bytes(rows: &[__m512i; 16]) -> [__m512i; 16] {
+    interleave_bytes(&interleave_bytes(&interleave_bytes(&interleave_bytes(
+        rows,
+    ))))
+}
+
+/// Row fold by bit matrices. A block position is one register with a group in each 128-bit lane,
+/// so sixteen positions are transposed to a register per input byte, mapped, and transposed back.
+///
+/// # Safety
+/// The CPU must support AVX-512F, AVX-512BW and GFNI. `block` must hold positions
+/// `start..start + ROW_BITS`, eight words each, and every `dst` slice at least `ROW_BITS`
+/// words. No pointer needs more than `u64` alignment.
+#[target_feature(enable = "avx512f,avx512bw,gfni")]
+unsafe fn fold_rows_gfni(
+    block: &[u64],
+    start: usize,
+    matrices: &Matrices,
+    mut dst: [(&mut [u64], &mut [u64]); GROUPS_PER_BLOCK],
+) {
+    const _: () = assert!(ROW_BITS.is_multiple_of(16) && GROUPS_PER_BLOCK == 4);
+    for tile in (0..ROW_BITS).step_by(16) {
+        let mut positions = [_mm512_setzero_si512(); 16];
+        for (k, position) in positions.iter_mut().enumerate() {
+            // SAFETY: `tile + k < ROW_BITS`, and the caller provides eight words at each of
+            // the row's positions.
+            *position =
+                unsafe { _mm512_loadu_si512(block.as_ptr().add((start + tile + k) * 8).cast()) };
+        }
+        let inputs = transpose_bytes(&positions);
+        let mut outputs = [_mm512_setzero_si512(); 16];
+        for (output, matrices) in outputs.iter_mut().zip(matrices) {
+            for i in (0..16).step_by(2) {
+                let image = |i: usize| {
+                    let matrix = _mm512_set1_epi64(matrices[i].cast_signed());
+                    _mm512_gf2p8affine_epi64_epi8::<0>(inputs[i], matrix)
+                };
+                *output = _mm512_ternarylogic_epi64::<0x96>(*output, image(i), image(i + 1));
+            }
+        }
+        let folded = transpose_bytes(&outputs);
+        for k in (0..16).step_by(2) {
+            let lo = _mm512_unpacklo_epi64(folded[k], folded[k + 1]);
+            let hi = _mm512_unpackhi_epi64(folded[k], folded[k + 1]);
+            let lanes = [
+                [_mm512_castsi512_si128(lo), _mm512_castsi512_si128(hi)],
+                [
+                    _mm512_extracti32x4_epi32::<1>(lo),
+                    _mm512_extracti32x4_epi32::<1>(hi),
+                ],
+                [
+                    _mm512_extracti32x4_epi32::<2>(lo),
+                    _mm512_extracti32x4_epi32::<2>(hi),
+                ],
+                [
+                    _mm512_extracti32x4_epi32::<3>(lo),
+                    _mm512_extracti32x4_epi32::<3>(hi),
+                ],
+            ];
+            for ((dst_lo, dst_hi), [lo, hi]) in dst.iter_mut().zip(lanes) {
+                // SAFETY: `tile + k + 2 <= ROW_BITS`, which the caller provides in every slice.
+                unsafe {
+                    _mm_storeu_si128(dst_lo.as_mut_ptr().add(tile + k).cast(), lo);
+                    _mm_storeu_si128(dst_hi.as_mut_ptr().add(tile + k).cast(), hi);
+                }
+            }
         }
     }
 }
 
 /// 16 KiB L1D-tiled table fold (4 byte tables = 16 KiB + 4 KiB tile buffer = 20 KiB < 32 KiB L1D)
-/// using AVX-512VL 3-way `_mm_ternarylogic_epi64::<0x96>`.
-///
-/// # Safety
-/// The CPU must support AVX-512F and AVX-512VL. `block` must hold positions
-/// `start..start + ROW_BITS`, eight words each, and every `dst` slice at least `ROW_BITS`
-/// words. No pointer needs more than `u64` alignment.
-#[target_feature(enable = "avx512f,avx512vl")]
-unsafe fn fold_rows_avx512vl(
-    block: &[u64],
-    start: usize,
-    tables: &[[Element; 256]; 2 * GROUP],
-    mut dst: [(&mut [u64], &mut [u64]); GROUPS_PER_BLOCK],
-) {
-    const _: () = assert!(ROW_BITS.is_multiple_of(TILE_BITS));
-    // SAFETY: the caller provides AVX-512F/VL and the lengths; `start + tile + off` stays below
-    // `start + ROW_BITS`, `tile + k + 2` stays within `ROW_BITS`, and a byte indexes a table of
-    // 256 two-word entries.
-    unsafe {
-        let mut tmp = [[_mm_setzero_si128(); TILE_BITS]; GROUPS_PER_BLOCK];
-        for tile in (0..ROW_BITS).step_by(TILE_BITS) {
-            for pass in 0..4 {
-                let wi = pass >> 1;
-                let shift = (pass & 1) * 32;
-                let t = &tables[4 * pass..4 * pass + 4];
-                let t0 = t[0].as_ptr().cast::<__m128i>();
-                let t1 = t[1].as_ptr().cast::<__m128i>();
-                let t2 = t[2].as_ptr().cast::<__m128i>();
-                let t3 = t[3].as_ptr().cast::<__m128i>();
-                for off in 0..TILE_BITS {
-                    let base = (start + tile + off) * 8;
-                    for grp in 0..GROUPS_PER_BLOCK {
-                        let w = (*block.get_unchecked(base + 2 * grp + wi) >> shift) as u32;
-                        let v0 = _mm_loadu_si128(t0.add((w & 0xff) as usize));
-                        let v1 = _mm_loadu_si128(t1.add(((w >> 8) & 0xff) as usize));
-                        let v2 = _mm_loadu_si128(t2.add(((w >> 16) & 0xff) as usize));
-                        let v3 = _mm_loadu_si128(t3.add((w >> 24) as usize));
-                        let slot = tmp.get_unchecked_mut(grp).get_unchecked_mut(off);
-                        let x012 = _mm_ternarylogic_epi64::<0x96>(v0, v1, v2);
-                        *slot = if pass == 0 {
-                            _mm_xor_si128(x012, v3)
-                        } else {
-                            _mm_ternarylogic_epi64::<0x96>(*slot, x012, v3)
-                        };
-                    }
-                }
-            }
-            for (grp, (lo, hi)) in dst.iter_mut().enumerate() {
-                let lp = lo.as_mut_ptr().add(tile).cast::<__m128i>();
-                let hp = hi.as_mut_ptr().add(tile).cast::<__m128i>();
-                for k in (0..TILE_BITS).step_by(2) {
-                    let a = *tmp.get_unchecked(grp).get_unchecked(k);
-                    let b = *tmp.get_unchecked(grp).get_unchecked(k + 1);
-                    _mm_storeu_si128(lp.add(k / 2), _mm_unpacklo_epi64(a, b));
-                    _mm_storeu_si128(hp.add(k / 2), _mm_unpackhi_epi64(a, b));
-                }
-            }
-        }
-    }
-}
-
-/// 16 KiB L1D-tiled table fold using baseline SSE2 128-bit loads/XORs.
+/// using baseline SSE2 128-bit loads/XORs.
 ///
 /// # Safety
 /// `block` must hold positions `start..start + ROW_BITS`, eight words each, and every `dst`

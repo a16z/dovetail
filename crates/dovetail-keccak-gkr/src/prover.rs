@@ -293,11 +293,7 @@ impl Layer<'_> {
         reason = "the names differ by the index they carry"
     )]
     fn table(&self, round: &Round, rhos: &[F], eq: &[F], table: &mut [u64], one: One) -> (F, F, F) {
-        let byte_tables_vec = std_gf128::build_table_fold_bytes(round.s, rhos);
-        let byte_tables: &[[std_gf128::Element; 256]; 2 * GROUP] = byte_tables_vec
-            .as_slice()
-            .try_into()
-            .expect("2 * GROUP byte tables");
+        let fold_tables = std_gf128::FoldTables::new(round.s, rhos);
         let data = crate::kernels::GROUPS_PER_BLOCK * self.n_tasks();
         let read = read_rows(data, table.len() / ROW);
         table[data * ROW..read * ROW].fill(0);
@@ -340,7 +336,7 @@ impl Layer<'_> {
                     std_gf128::fold_keccak_row_groups(
                         block,
                         start,
-                        byte_tables,
+                        &fold_tables,
                         [
                             (d0_lo, d0_hi),
                             (d1_lo, d1_hi),
