@@ -11,21 +11,25 @@
 //! memorized tables. Ring semantics are validated in tests against a
 //! schoolbook negacyclic multiplier.
 //!
-//! On aarch64 builds with NEON the two transforms and the sums of pointwise
-//! products run in the `neon` module; every other build runs the scalar
-//! functions of this file, which are the reference. The two return the same
-//! coefficients bit for bit, so which one runs changes no output of the
+//! On `aarch64` builds with NEON the two transforms and the sums of pointwise
+//! products run in the `neon` module; on `x86_64` builds they dispatch at
+//! runtime to AVX-512F or AVX2 in `ntt::x86`; other targets run the scalar
+//! functions of this file, which are the reference. Every backend returns the
+//! same coefficients bit for bit, so which one runs changes no output of the
 //! crate.
 
 use crate::params::{Q, RING_DEGREE};
 #[cfg(any(test, not(all(target_arch = "aarch64", target_feature = "neon"))))]
 use crate::reduce::montgomery_reduce;
 
-// The crate denies unsafe code, which NEON intrinsics need; this module is the
-// one exception and must stay so. Each such block in it has a safety comment.
+// The crate denies unsafe code, which SIMD intrinsics need; these modules are
+// the exceptions and every unsafe block in them carries a safety comment.
 #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
 #[allow(unsafe_code)]
 mod neon;
+#[cfg(target_arch = "x86_64")]
+#[allow(unsafe_code)]
+mod x86;
 
 /// Primitive 512th root of unity mod `q` (FIPS 204).
 pub const ZETA: u64 = 1753;
@@ -86,12 +90,17 @@ pub(crate) const ZETAS: [i32; RING_DEGREE] = build_zetas();
 pub fn ntt(a: &mut [i32; RING_DEGREE]) {
     #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
     neon::forward(a);
-    #[cfg(not(all(target_arch = "aarch64", target_feature = "neon")))]
+    #[cfg(target_arch = "x86_64")]
+    x86::forward(a);
+    #[cfg(not(any(
+        all(target_arch = "aarch64", target_feature = "neon"),
+        target_arch = "x86_64"
+    )))]
     ntt_scalar(a);
 }
 
 /// The scalar forward transform: the reference for every other form, and
-/// the code of every build without NEON.
+/// the fallback when neither `AArch64` NEON nor x86-64 AVX2/AVX-512F is selected.
 #[cfg(any(test, not(all(target_arch = "aarch64", target_feature = "neon"))))]
 fn ntt_scalar(a: &mut [i32; RING_DEGREE]) {
     let mut k = 0usize;
@@ -127,12 +136,17 @@ fn ntt_scalar(a: &mut [i32; RING_DEGREE]) {
 pub fn invntt_tomont(a: &mut [i32; RING_DEGREE]) {
     #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
     neon::inverse(a);
-    #[cfg(not(all(target_arch = "aarch64", target_feature = "neon")))]
+    #[cfg(target_arch = "x86_64")]
+    x86::inverse(a);
+    #[cfg(not(any(
+        all(target_arch = "aarch64", target_feature = "neon"),
+        target_arch = "x86_64"
+    )))]
     invntt_tomont_scalar(a);
 }
 
 /// The scalar inverse transform: the reference for every other form, and
-/// the code of every build without NEON.
+/// the fallback when neither `AArch64` NEON nor x86-64 AVX2/AVX-512F is selected.
 #[cfg(any(test, not(all(target_arch = "aarch64", target_feature = "neon"))))]
 fn invntt_tomont_scalar(a: &mut [i32; RING_DEGREE]) {
     let mut k = RING_DEGREE;
@@ -170,12 +184,17 @@ pub(crate) fn add_products(
 ) {
     #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
     neon::add_products(sum, x, y);
-    #[cfg(not(all(target_arch = "aarch64", target_feature = "neon")))]
+    #[cfg(target_arch = "x86_64")]
+    x86::add_products(sum, x, y);
+    #[cfg(not(any(
+        all(target_arch = "aarch64", target_feature = "neon"),
+        target_arch = "x86_64"
+    )))]
     add_products_scalar(sum, x, y);
 }
 
-/// The scalar sum of products: the reference for every other form, and the
-/// code of every build without NEON.
+/// The scalar sum of products: the reference for every other form, and
+/// the fallback when neither `AArch64` NEON nor x86-64 AVX2/AVX-512F is selected.
 #[cfg(any(test, not(all(target_arch = "aarch64", target_feature = "neon"))))]
 fn add_products_scalar(
     sum: &mut [i32; RING_DEGREE],
@@ -198,12 +217,18 @@ pub fn add_reversed_products(
 ) {
     #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
     neon::add_reversed_products(sum, x, y);
-    #[cfg(not(all(target_arch = "aarch64", target_feature = "neon")))]
+    #[cfg(target_arch = "x86_64")]
+    x86::add_reversed_products(sum, x, y);
+    #[cfg(not(any(
+        all(target_arch = "aarch64", target_feature = "neon"),
+        target_arch = "x86_64"
+    )))]
     add_reversed_products_scalar(sum, x, y);
 }
 
 /// The scalar sum of products with one factor reversed: the reference for
-/// every other form, and the code of every build without NEON.
+/// every other form, and the fallback when neither `AArch64` NEON nor x86-64
+/// AVX2/AVX-512F is selected.
 #[cfg(any(test, not(all(target_arch = "aarch64", target_feature = "neon"))))]
 fn add_reversed_products_scalar(
     sum: &mut [i32; RING_DEGREE],
@@ -357,9 +382,10 @@ mod tests {
         println!("{name}: scalar {reference:.1} ns, selected {built:.1} ns, ratio {ratio:.2}");
     }
 
-    /// The scalar reference against the transform this build selects, which
-    /// is the NEON form on aarch64 and the scalar form itself elsewhere (a
-    /// ratio near 1 there checks the instrument). Not a correctness test.
+    /// The scalar reference against the transform that the process selects:
+    /// the NEON form on aarch64, the level of the dispatcher on `x86_64` and
+    /// the scalar form itself elsewhere, where a ratio near 1 checks the
+    /// instrument. Not a correctness test.
     #[test]
     #[ignore = "prints nanoseconds per transform; run alone in a release build"]
     fn transform_rates() {
@@ -443,55 +469,167 @@ mod tests {
         operands
     }
 
-    /// Both forms on copies of `sum`, compared coefficient for coefficient.
-    fn assert_same_sums(
-        got: Products,
-        want: Products,
-        sum: &[i32; 256],
-        x: &[i32; 256],
-        y: &[i32; 256],
-    ) {
-        let (mut left, mut right) = (*sum, *sum);
-        got(&mut left, x, y);
-        want(&mut right, x, y);
-        assert_eq!(left, right, "sum {sum:?}, factors {x:?} and {y:?}");
+    type TransformForm = dyn Fn(&mut [i32; 256]);
+    type AddProductsForm = dyn Fn(&mut [i32; 256], &[i32; 256], &[i32; 256]);
+
+    /// One implementation of the two transforms and the two sums of products,
+    /// with the name that a failure prints.
+    pub(super) struct Form {
+        pub name: String,
+        pub forward: Box<TransformForm>,
+        pub inverse: Box<TransformForm>,
+        pub add_products: Box<AddProductsForm>,
+        pub add_reversed_products: Box<AddProductsForm>,
     }
 
-    /// The definition of `add_products`, index by index.
-    fn products_by_index(sum: &mut [i32; 256], x: &[i32; 256], y: &[i32; 256]) {
-        for (i, sum) in sum.iter_mut().enumerate() {
-            *sum += montgomery_reduce(i64::from(x[i]) * i64::from(y[i]));
+    /// Every form that this build holds and this CPU can run, the scalar one
+    /// included.
+    fn forms() -> Vec<Form> {
+        #[cfg(target_arch = "x86_64")]
+        return super::x86::forms();
+        #[cfg(not(target_arch = "x86_64"))]
+        return vec![
+            Form {
+                name: "scalar".into(),
+                forward: Box::new(ntt_scalar),
+                inverse: Box::new(invntt_tomont_scalar),
+                add_products: Box::new(add_products_scalar),
+                add_reversed_products: Box::new(add_reversed_products_scalar),
+            },
+            #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
+            Form {
+                name: "NEON".into(),
+                forward: Box::new(neon::forward),
+                inverse: Box::new(neon::inverse),
+                add_products: Box::new(neon::add_products),
+                add_reversed_products: Box::new(neon::add_reversed_products),
+            },
+        ];
+    }
+
+    /// The powers of the 512th root of unity 1753 of FIPS 204, modulo `q`.
+    fn root_powers() -> Vec<i64> {
+        std::iter::successors(Some(1), |&power| Some(power * 1753 % i64::from(QI)))
+            .take(512)
+            .collect()
+    }
+
+    /// The residue of `a` at the root of every index `i` by direct evaluation:
+    /// `a(1753^(2 brv8(i) + 1))`, the transform as FIPS 204 defines it.
+    fn values_at_roots(a: &[i32; 256], powers: &[i64]) -> [i64; 256] {
+        let q = i64::from(QI);
+        std::array::from_fn(|i| {
+            let step = 2 * usize::from((i as u8).reverse_bits()) + 1;
+            let terms = a.iter().enumerate();
+            terms
+                .map(|(j, &c)| i64::from(c) * powers[step * j % 512] % q)
+                .sum::<i64>()
+                .rem_euclid(q)
+        })
+    }
+
+    /// The edge polynomials, random ones and, for each root, the polynomial
+    /// whose terms at that root all have one sign and the largest magnitude.
+    fn transform_inputs(bound: i32, powers: &[i64]) -> Vec<[i32; 256]> {
+        let mut polys = edge_polys(bound);
+        polys.extend((0..100).map(|seed| signed_poly(seed, bound)));
+        polys.extend((0..256).map(|i| {
+            std::array::from_fn(|j| {
+                if powers[(2 * i + 1) * j % 512] > i64::from(QI / 2) {
+                    -bound
+                } else {
+                    bound
+                }
+            })
+        }));
+        polys
+    }
+
+    #[test]
+    fn every_forward_transform_gives_the_values_at_the_roots() {
+        let (forms, powers) = (forms(), root_powers());
+        for input in transform_inputs(QI - 1, &powers) {
+            let want = values_at_roots(&input, &powers);
+            for form in &forms {
+                let mut a = input;
+                (form.forward)(&mut a);
+                assert!(a.iter().all(|c| c.abs() < 9 * QI), "{}", form.name);
+                let got = a.map(|c| i64::from(c).rem_euclid(i64::from(QI)));
+                assert_eq!(got, want, "{} transform of {input:?}", form.name);
+            }
         }
     }
 
-    /// The definition of `add_reversed_products`, index by index.
-    fn reversed_by_index(sum: &mut [i32; 256], x: &[i32; 256], y: &[i32; 256]) {
-        for (i, sum) in sum.iter_mut().enumerate() {
-            *sum += montgomery_reduce(i64::from(x[255 - i]) * i64::from(y[i]));
+    /// The polynomial that an inverse transform returns has at every root the
+    /// input coefficient of that root, times `2^32`.
+    #[test]
+    fn every_inverse_transform_interpolates_its_input() {
+        let (forms, powers) = (forms(), root_powers());
+        let q = i64::from(QI);
+        for input in transform_inputs(6_283_008, &powers) {
+            let want = input.map(|c| (i64::from(c) * ((1 << 32) % q)).rem_euclid(q));
+            for form in &forms {
+                let mut a = input;
+                (form.inverse)(&mut a);
+                assert!(a.iter().all(|c| c.abs() < QI), "{}", form.name);
+                let got = values_at_roots(&a, &powers);
+                assert_eq!(got, want, "{} inverse of {input:?}", form.name);
+            }
         }
     }
 
-    /// The form that this build selects against the definition: the NEON
-    /// form on aarch64, the scalar loops elsewhere.
+    /// The definition of the Montgomery product, in exact integers: `r` with
+    /// `x y - 2^32 r = t q` for a signed 32-bit word `t`. Only one `r` has it.
+    fn is_montgomery_product(r: i32, x: i32, y: i32) -> bool {
+        let rest = i64::from(x) * i64::from(y) - (i64::from(r) << 32);
+        let q = i64::from(QI);
+        rest % q == 0 && i32::try_from(rest / q).is_ok()
+    }
+
+    /// Both sums of products of one form against their definition.
+    fn check_sums(form: &Form, sum: &[i32; 256], x: &[i32; 256], y: &[i32; 256]) {
+        let (mut direct, mut reversed) = (*sum, *sum);
+        (form.add_products)(&mut direct, x, y);
+        (form.add_reversed_products)(&mut reversed, x, y);
+        for i in 0..256 {
+            assert!(
+                is_montgomery_product(direct[i] - sum[i], x[i], y[i]),
+                "{} product {i} of {} and {}",
+                form.name,
+                x[i],
+                y[i]
+            );
+            assert!(
+                is_montgomery_product(reversed[i] - sum[i], x[255 - i], y[i]),
+                "{} reversed product {i} of {} and {}",
+                form.name,
+                x[255 - i],
+                y[i]
+            );
+        }
+    }
+
     #[test]
     fn sums_of_products_equal_their_definition_on_random_inputs() {
-        for seed in 0..1_000u64 {
-            let sum = signed_poly(3 * seed, SUM_BOUND);
-            let x = signed_poly(3 * seed + 1, LAZY_BOUND);
-            let y = signed_poly(3 * seed + 2, LAZY_BOUND);
-            assert_same_sums(add_products, products_by_index, &sum, &x, &y);
-            assert_same_sums(add_reversed_products, reversed_by_index, &sum, &x, &y);
+        for form in forms() {
+            for seed in 0..1_000u64 {
+                let sum = signed_poly(3 * seed, SUM_BOUND);
+                let x = signed_poly(3 * seed + 1, LAZY_BOUND);
+                let y = signed_poly(3 * seed + 2, LAZY_BOUND);
+                check_sums(&form, &sum, &x, &y);
+            }
         }
     }
 
     #[test]
     fn sums_of_products_equal_their_definition_on_edge_inputs() {
         let operands = product_operands();
-        for sum in [[0i32; 256], [SUM_BOUND; 256], [-SUM_BOUND; 256]] {
-            for x in &operands {
-                for y in &operands {
-                    assert_same_sums(add_products, products_by_index, &sum, x, y);
-                    assert_same_sums(add_reversed_products, reversed_by_index, &sum, x, y);
+        for form in forms() {
+            for sum in [[0i32; 256], [SUM_BOUND; 256], [-SUM_BOUND; 256]] {
+                for x in &operands {
+                    for y in &operands {
+                        check_sums(&form, &sum, x, y);
+                    }
                 }
             }
         }
@@ -593,7 +731,7 @@ mod tests {
         println!("{name}: scalar {reference:.1} ns, selected {built:.1} ns, ratio {ratio:.2}");
     }
 
-    /// The scalar sums of 256 products against the form this build selects,
+    /// The scalar sums of 256 products against the form the process selects,
     /// as [`transform_rates`] for the transforms. Not a correctness test.
     #[test]
     #[ignore = "prints nanoseconds per 256 products; run alone in a release build"]
@@ -612,19 +750,13 @@ mod tests {
         );
     }
 
-    /// The NEON transforms and sums of products against the scalar
-    /// reference, coefficient for coefficient. Compiled and run only where
-    /// the NEON module is: a machine of another architecture cannot run
-    /// these tests.
-    #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
-    mod neon_equals_scalar {
+    /// The transforms and sums of products of every SIMD form against the
+    /// scalar reference, coefficient for coefficient and not only modulo `q`.
+    mod simd_equals_scalar {
         use super::super::{
-            add_products_scalar, add_reversed_products_scalar, invntt_tomont_scalar, neon,
-            ntt_scalar,
+            add_products_scalar, add_reversed_products_scalar, invntt_tomont_scalar, ntt_scalar,
         };
-        use super::{
-            assert_same_sums, edge_polys, product_operands, signed_poly, LAZY_BOUND, SUM_BOUND,
-        };
+        use super::{edge_polys, forms, product_operands, signed_poly, LAZY_BOUND, SUM_BOUND};
         use crate::reduce::{reduce32, QI};
 
         /// Largest magnitude the forward transform accepts.
@@ -648,116 +780,121 @@ mod tests {
             p
         }
 
-        fn assert_forward_equal(input: &[i32; 256]) {
-            let (mut got, mut want) = (*input, *input);
-            neon::forward(&mut got);
-            ntt_scalar(&mut want);
-            assert_eq!(got, want, "forward transform of {input:?}");
+        fn assert_forward_equal(inputs: impl IntoIterator<Item = [i32; 256]>) {
+            let forms = forms();
+            for input in inputs {
+                let mut want = input;
+                ntt_scalar(&mut want);
+                for form in &forms {
+                    let mut got = input;
+                    (form.forward)(&mut got);
+                    assert_eq!(got, want, "{} transform of {input:?}", form.name);
+                }
+            }
         }
 
-        fn assert_inverse_equal(input: &[i32; 256]) {
-            let (mut got, mut want) = (*input, *input);
-            neon::inverse(&mut got);
-            invntt_tomont_scalar(&mut want);
-            assert_eq!(got, want, "inverse transform of {input:?}");
+        fn assert_inverse_equal(inputs: impl IntoIterator<Item = [i32; 256]>) {
+            let forms = forms();
+            for input in inputs {
+                let mut want = input;
+                invntt_tomont_scalar(&mut want);
+                for form in &forms {
+                    let mut got = input;
+                    (form.inverse)(&mut got);
+                    assert_eq!(got, want, "{} inverse of {input:?}", form.name);
+                }
+            }
         }
 
-        #[test]
-        fn forward_equals_scalar_on_random_inputs() {
-            for seed in 0..RANDOM_INPUTS {
-                assert_forward_equal(&signed_poly(seed, FORWARD_BOUND));
+        /// Both sums of products for the triples of a sum and two factors.
+        fn assert_sums_equal(triples: impl IntoIterator<Item = [[i32; 256]; 3]>) {
+            let forms = forms();
+            for [sum, x, y] in triples {
+                let (mut direct, mut reversed) = (sum, sum);
+                add_products_scalar(&mut direct, &x, &y);
+                add_reversed_products_scalar(&mut reversed, &x, &y);
+                for form in &forms {
+                    let (mut got, mut got_reversed) = (sum, sum);
+                    (form.add_products)(&mut got, &x, &y);
+                    (form.add_reversed_products)(&mut got_reversed, &x, &y);
+                    assert_eq!(got, direct, "{} products", form.name);
+                    assert_eq!(got_reversed, reversed, "{} reversed products", form.name);
+                }
             }
         }
 
         #[test]
-        fn forward_equals_scalar_on_edge_inputs() {
-            for poly in edge_polys(FORWARD_BOUND) {
-                assert_forward_equal(&poly);
-            }
+        fn forward_equals_scalar_on_random_and_edge_inputs() {
+            assert_forward_equal((0..RANDOM_INPUTS).map(|seed| signed_poly(seed, FORWARD_BOUND)));
+            assert_forward_equal(edge_polys(FORWARD_BOUND));
         }
 
         #[test]
-        fn inverse_equals_scalar_on_random_inputs() {
-            for seed in 0..RANDOM_INPUTS {
-                assert_inverse_equal(&signed_poly(seed, INVERSE_BOUND));
-            }
-        }
-
-        #[test]
-        fn inverse_equals_scalar_on_edge_inputs() {
-            for poly in edge_polys(INVERSE_BOUND) {
-                assert_inverse_equal(&poly);
-            }
+        fn inverse_equals_scalar_on_random_and_edge_inputs() {
+            assert_inverse_equal((0..RANDOM_INPUTS).map(|seed| signed_poly(seed, INVERSE_BOUND)));
+            assert_inverse_equal(edge_polys(INVERSE_BOUND));
         }
 
         /// One nonzero coefficient at every position in turn, at both signs
         /// of the unit and of the largest magnitude: each lane of each
-        /// twiddle of the layers of distances 1 and 2 is met alone.
-        #[test]
-        fn inverse_equals_scalar_on_every_single_coefficient() {
-            for position in 0..256 {
-                for value in [1, -1, INVERSE_BOUND, -INVERSE_BOUND] {
+        /// twiddle is met alone.
+        fn single_coefficients(bound: i32) -> impl Iterator<Item = [i32; 256]> {
+            (0..256).flat_map(move |position| {
+                [1, -1, bound, -bound].map(|value| {
                     let mut poly = [0i32; 256];
                     poly[position] = value;
-                    assert_inverse_equal(&poly);
-                }
-            }
+                    poly
+                })
+            })
+        }
+
+        #[test]
+        fn transforms_equal_scalar_on_every_single_coefficient() {
+            assert_forward_equal(single_coefficients(FORWARD_BOUND));
+            assert_inverse_equal(single_coefficients(INVERSE_BOUND));
         }
 
         /// Every coefficient at the largest magnitude with signs that
         /// alternate inside the eight positions of one step of the layers of
         /// distances 1 and 2, in every one of the 256 sign patterns.
-        #[test]
-        fn inverse_equals_scalar_on_every_sign_pattern_of_eight() {
-            for pattern in 0..256u32 {
-                let mut poly = [0i32; 256];
-                for (position, c) in poly.iter_mut().enumerate() {
-                    *c = if (pattern >> (position % 8)) & 1 == 1 {
-                        INVERSE_BOUND
+        fn sign_patterns(bound: i32) -> impl Iterator<Item = [i32; 256]> {
+            (0..256u32).map(move |pattern| {
+                std::array::from_fn(|position| {
+                    if (pattern >> (position % 8)) & 1 == 1 {
+                        bound
                     } else {
-                        -INVERSE_BOUND
-                    };
-                }
-                assert_inverse_equal(&poly);
-            }
+                        -bound
+                    }
+                })
+            })
+        }
+
+        #[test]
+        fn transforms_equal_scalar_on_every_sign_pattern_of_eight() {
+            assert_forward_equal(sign_patterns(FORWARD_BOUND));
+            assert_inverse_equal(sign_patterns(INVERSE_BOUND));
         }
 
         /// Forward, `reduce32`, inverse: the order every caller uses.
         #[test]
         fn round_trip_equals_scalar_round_trip() {
             let mut polys = edge_polys(FORWARD_BOUND);
-            for seed in 0..RANDOM_INPUTS / 8 {
-                polys.push(signed_poly(seed, FORWARD_BOUND));
-            }
-            for poly in polys {
-                let (mut got, mut want) = (poly, poly);
-                neon::forward(&mut got);
-                ntt_scalar(&mut want);
-                assert_eq!(got, want, "forward transform of {poly:?}");
-                for c in got.iter_mut().chain(&mut want) {
-                    *c = reduce32(*c);
-                }
-                neon::inverse(&mut got);
-                invntt_tomont_scalar(&mut want);
-                assert_eq!(got, want, "round trip of {poly:?}");
-            }
+            polys.extend((0..RANDOM_INPUTS / 8).map(|seed| signed_poly(seed, FORWARD_BOUND)));
+            assert_inverse_equal(polys.into_iter().map(|mut poly| {
+                ntt_scalar(&mut poly);
+                poly.map(reduce32)
+            }));
         }
 
         #[test]
         fn products_equal_scalar_on_random_inputs() {
-            for seed in 0..RANDOM_INPUTS {
-                let sum = signed_poly(3 * seed, SUM_BOUND);
-                let x = signed_poly(3 * seed + 1, LAZY_BOUND);
-                let y = signed_poly(3 * seed + 2, LAZY_BOUND);
-                assert_same_sums(neon::add_products, add_products_scalar, &sum, &x, &y);
-                assert_same_sums(
-                    neon::add_reversed_products,
-                    add_reversed_products_scalar,
-                    &sum,
-                    &x,
-                    &y,
-                );
-            }
+            assert_sums_equal((0..RANDOM_INPUTS).map(|seed| {
+                [
+                    signed_poly(3 * seed, SUM_BOUND),
+                    signed_poly(3 * seed + 1, LAZY_BOUND),
+                    signed_poly(3 * seed + 2, LAZY_BOUND),
+                ]
+            }));
         }
 
         #[test]
@@ -765,39 +902,21 @@ mod tests {
             let operands = product_operands();
             for sum in [[0i32; 256], [SUM_BOUND; 256], [-SUM_BOUND; 256]] {
                 for x in &operands {
-                    for y in &operands {
-                        assert_same_sums(neon::add_products, add_products_scalar, &sum, x, y);
-                        assert_same_sums(
-                            neon::add_reversed_products,
-                            add_reversed_products_scalar,
-                            &sum,
-                            x,
-                            y,
-                        );
-                    }
+                    assert_sums_equal(operands.iter().map(|y| [sum, *x, *y]));
                 }
             }
         }
 
-        /// Factors over all of `i32`, beyond what any caller passes. The two
-        /// forms differ only where both factors of an index are `-2^31`,
+        /// Factors over all of `i32`, beyond what any caller passes. The NEON
+        /// form differs only where both factors of an index are `-2^31`,
         /// which a random pair is with probability `2^-64`. The sums start
-        /// at zero, so neither form overflows.
+        /// at zero, so no form overflows.
         #[test]
         fn products_equal_scalar_on_whole_words() {
-            let zero = [0i32; 256];
-            for seed in 0..RANDOM_INPUTS {
-                let x = word_poly(2 * seed);
-                let y = word_poly(2 * seed + 1);
-                assert_same_sums(neon::add_products, add_products_scalar, &zero, &x, &y);
-                assert_same_sums(
-                    neon::add_reversed_products,
-                    add_reversed_products_scalar,
-                    &zero,
-                    &x,
-                    &y,
-                );
-            }
+            assert_sums_equal(
+                (0..RANDOM_INPUTS)
+                    .map(|seed| [[0i32; 256], word_poly(2 * seed), word_poly(2 * seed + 1)]),
+            );
         }
     }
 }

@@ -1,23 +1,20 @@
 //! The kernels of the tables of elements, chosen when the program runs.
 //!
-//! An `x86_64` build of the prover that does not enable AVX2 at compile time
-//! holds this module. The table sums, folds, grouped folds and scaling come
-//! from the parent module. The wide round's `init_backward_diffs`,
-//! `step_backward_diffs` and `fold_block_wide` come from `native_sumcheck`
-//! in `dovetail`. The compiler builds each loop at three levels.
+//! Every `x86_64` build of the prover holds this module. The table sums,
+//! folds, grouped folds and scaling come from the parent module. The wide
+//! round's `init_backward_diffs`, `step_backward_diffs` and `fold_block_wide`
+//! come from `native_sumcheck` in `dovetail`. Each operation is implemented at
+//! three levels:
 //!
 //! * `portable`: the build's own instruction set;
-//! * `avx2`: AVX2, four products of words to a register;
-//! * `avx512`: AVX-512F, AVX-512BW, AVX-512DQ and AVX-512VL, eight products
-//!   to a register.
+//! * `avx2`: explicit AVX2 intrinsics, four 64-bit products per YMM register;
+//! * `avx512`: explicit AVX-512F/BW/DQ/VL intrinsics, eight 64-bit products
+//!   per ZMM register.
 //!
-//! The compiler chooses the instructions. All levels compute the same
-//! integers in the same order of exact sums below `2^64`, so they agree
-//! word for word. `process` reads the choice once and uses the best level
-//! the CPU supports or the one `LEVEL_VARIABLE` names. In non-test builds with
-//! this module, the parent uses it for table operations and the aggregate's
-//! PCS prover uses it for the wide round. Verifier-only builds, other
-//! architectures and builds with AVX2 enabled at compile time omit it.
+//! All levels compute the exact same residues modulo `q` as the scalar
+//! Barrett operations, so they agree word for word. `process` reads the choice
+//! once and uses the best level the CPU supports or the one `LEVEL_VARIABLE`
+//! names. Verifier-only builds and non-`x86_64` targets omit this module.
 
 use super::{BaseGroupedSumTask, BaseGroupedTask, Ext6, FoldSumTask, FoldTask, Planes, DEGREE};
 use crate::quotient_native::PreparedLambda;
@@ -196,6 +193,9 @@ pub mod at {
     }
 
     /// The products of the cells of six planes by one element.
+    ///
+    /// # Panics
+    /// If the planes of `src` and `dst` do not all have one length.
     pub fn scale_plane_slices(
         checked: Checked,
         src: &[&[u32]; DEGREE],
@@ -297,7 +297,10 @@ pub mod at {
     /// The fold of the four polynomials of four records by the planes of
     /// `lam_fold`, one reduction a slot and plane, negated when `negate`
     /// holds, then the product by `eq_scale` into `dst`. Every word of
-    /// `polys` is below `2^24` and every plane of `dst` holds 256 words.
+    /// `polys` is below `2^24`.
+    ///
+    /// # Panics
+    /// If a plane of `dst` does not hold 256 words.
     pub fn fold_block_wide(
         checked: Checked,
         polys: &[[[u32; RING_DEGREE]; MODULE_K]; WIDE_FOLD],
@@ -332,6 +335,9 @@ pub fn step_backward_diffs(d: &mut [[u32; RING_DEGREE]; WIDE_FOLD]) {
 }
 
 /// The fold of one block of the wide round, at the level of the process.
+///
+/// # Panics
+/// If a plane of `dst` does not hold 256 words.
 pub fn fold_block_wide(
     polys: &[[[u32; RING_DEGREE]; MODULE_K]; WIDE_FOLD],
     lam_fold: &[PreparedLambda; WIDE_FOLD],
@@ -357,7 +363,10 @@ pub fn inner_product(weights: &Planes, values: &Planes) -> Ext6 {
 }
 
 /// The parent's product of six planes by one element, at the level of the
-/// process. The words of `src` are below `q` and every slice has one length.
+/// process. The words of `src` are below `q`.
+///
+/// # Panics
+/// If the planes of `src` and `dst` do not all have one length.
 #[cfg(not(test))]
 pub fn scale_plane_slices(src: &[&[u32]; DEGREE], factor: Ext6, dst: &mut [&mut [u32]; DEGREE]) {
     at::scale_plane_slices(process(), src, factor, dst);
@@ -587,8 +596,10 @@ macro_rules! level_kernels {
             $(#[target_feature(enable = $features)])?
             pub(in crate::extension) fn scale_plane_slices(src: &[&[u32]; DEGREE], factor: Ext6, dst: &mut [&mut [u32]; DEGREE]) {
                 let len = src[0].len();
-                debug_assert!(src.iter().all(|s| s.len() == len));
-                debug_assert!(dst.iter().all(|d| d.len() == len));
+                assert!(
+                    src.iter().all(|s| s.len() == len) && dst.iter().all(|d| d.len() == len),
+                    "planes of one length"
+                );
                 let matrix = multiplication_matrix(factor);
                 let (s0, s1, s2, s3, s4, s5) = (src[0], src[1], src[2], src[3], src[4], src[5]);
                 for (out, row) in dst.iter_mut().zip(&matrix) {
@@ -870,8 +881,10 @@ macro_rules! level_kernels {
 }
 
 level_kernels!(portable);
-level_kernels!(avx2, "avx2");
-level_kernels!(avx512, "avx512f,avx512bw,avx512dq,avx512vl");
+
+pub(super) mod avx2;
+
+pub(super) mod avx512;
 
 #[cfg(test)]
 mod tests;

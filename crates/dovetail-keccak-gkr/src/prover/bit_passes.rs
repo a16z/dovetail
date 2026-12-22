@@ -4,15 +4,14 @@
 
 use super::{
     add_mul, row_positions, ternary, words, Groups, Layer, ProductChunk, CHUNKS, CHUNK_WORDS,
-    DIGIT_BITS, HALF_PAYLOAD_BITS, HALF_PAYLOAD_WORDS, PAYLOADS, PAYLOAD_BITS,
-    PRODUCT_STORAGE_BITS, SKIP_SUM_WORDS,
+    DIGIT_BITS, GROUP_PAYLOAD_BITS, GROUP_PAYLOAD_WORDS, PAYLOADS, PRODUCT_STORAGE_BITS,
+    SKIP_SUM_WORDS,
 };
-use crate::basis::{carry, PolyEval};
+use crate::basis::{carry, Element, PolyEval, PowerBasis};
 use crate::kernels::{
-    embed, embed_extend, mixed_points, mixed_slot, products, skip_row, SkipAcc, GROUP, MIXED,
-    MIXED_PADDED, PACKS, SKIP, TERNARY,
+    embed, embed_extend, mixed_points, mixed_slot, products, skip_row, SkipAcc, GROUP,
+    GROUPS_PER_BLOCK, MIXED, MIXED_PADDED, PACKS, SKIP, TERNARY,
 };
-use crate::power::{Element, PowerField};
 use crate::primitives::field::{Unreduced, F, FIELD_BITS, FIELD_WORDS, WORD_BITS};
 use crate::primitives::multilinear::eq_table;
 use crate::protocol::Claim;
@@ -41,11 +40,11 @@ impl Layer<'_> {
             || {
                 (
                     vec![[ProductChunk::ZERO; PAYLOADS]; CHUNKS],
-                    vec![[ProductChunk::ZERO; FIELD_BITS]; CHUNKS],
+                    Box::new([ProductChunk::ZERO; FIELD_BITS]),
                     Box::new([ProductChunk::ZERO; 1 << DIGIT_BITS]),
                 )
             },
-            || vec![Unreduced::ZERO; HALF_PAYLOAD_BITS],
+            || vec![Unreduced::ZERO; GROUP_PAYLOAD_BITS],
             |(payloads, rows, digit_sums), sums, task| {
                 let (row, block) = self.block(task);
                 for r in 0..5 {
@@ -62,25 +61,22 @@ impl Layer<'_> {
                         }
                     }
                 }
-                for (payloads, rows) in payloads.iter().zip(rows.iter_mut()) {
-                    groups.add_rows(payloads, rows, digit_sums);
-                }
-                // Row `r` holds bit `r` of each payload bit's weighted sum: transposed, they are
-                // field elements. Fold the high pack coordinate (`half = m / 12`) directly into
-                // the 16 group accumulators using `groups_eq[2 * row + half]`.
                 let mut columns = [[0u64; WORD_BITS]; FIELD_WORDS];
-                for m in 0..PAYLOAD_BITS / WORD_BITS {
-                    let (c, w) = (m / CHUNK_WORDS, m % CHUNK_WORDS);
-                    let (half, dst_m) = (m / HALF_PAYLOAD_WORDS, m % HALF_PAYLOAD_WORDS);
-                    let weight = groups_eq[2 * row + half];
-                    for (k, column) in columns.iter_mut().enumerate() {
-                        for (b, word) in column.iter_mut().enumerate() {
-                            *word = rows[c][64 * k + b].0[w];
+                for (c, chunk_payloads) in payloads.iter().enumerate() {
+                    groups.add_rows(chunk_payloads, rows, digit_sums);
+                    for w in 0..CHUNK_WORDS {
+                        let m = c * CHUNK_WORDS + w;
+                        let (grp, dst_m) = (m / GROUP_PAYLOAD_WORDS, m % GROUP_PAYLOAD_WORDS);
+                        let weight = groups_eq[GROUPS_PER_BLOCK * row + grp];
+                        for (k, column) in columns.iter_mut().enumerate() {
+                            for (b, word) in column.iter_mut().enumerate() {
+                                *word = rows[64 * k + b].0[w];
+                            }
+                            transpose64(column);
                         }
-                        transpose64(column);
-                    }
-                    for (t, sum) in sums[64 * dst_m..][..64].iter_mut().enumerate() {
-                        *sum ^= weight.mul_unreduced(F::new(columns[0][t], columns[1][t]));
+                        for (t, sum) in sums[64 * dst_m..][..64].iter_mut().enumerate() {
+                            *sum ^= weight.mul_unreduced(F::new(columns[0][t], columns[1][t]));
+                        }
                     }
                 }
             },
@@ -105,14 +101,14 @@ impl Layer<'_> {
     pub(super) fn skip_sums(
         &self,
         claim: &Claim,
-        field: &PowerField,
+        basis: &PowerBasis,
         s: F,
         binary: &[F; GROUP],
     ) -> Vec<F> {
-        let weights: Vec<Element> = claim.weights.iter().map(|&w| field.encode(w)).collect();
+        let weights: Vec<Element> = claim.weights.iter().map(|&w| basis.to_poly(w)).collect();
         let groups: Vec<Element> = eq_table(&claim.point[SKIP..])
             .iter()
-            .map(|&e| field.encode(e))
+            .map(|&e| basis.to_poly(e))
             .collect();
         let mixed = crate::parallel::map_reduce_with_state(
             self.n_tasks(),
@@ -131,12 +127,12 @@ impl Layer<'_> {
                         skip_row(acc, &extended, std::array::from_fn(|x| &weights[js[x]]));
                     }
                 }
-                for half in 0..2 {
+                for grp in 0..GROUPS_PER_BLOCK {
                     for (i, total) in total.iter_mut().enumerate() {
                         add_mul(
                             total,
-                            &carry(&acc.get(mixed_slot(half, i))),
-                            &groups[2 * row + half],
+                            &carry(&acc.get(mixed_slot(grp, i))),
+                            &groups[GROUPS_PER_BLOCK * row + grp],
                         );
                     }
                 }

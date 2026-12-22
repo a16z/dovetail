@@ -844,7 +844,7 @@ fn hamming_tables(bits: &PackedBits, startup: usize) -> (Vec<Vec<u64>>, Vec<bool
 /// `xs[i] = sum_u weights[u] * bit(u * tail + i)` through subset sums of
 /// eight weights at a time. Groups of eight zero blocks are skipped.
 #[allow(clippy::items_after_statements)] // The tile size applies only to the scalar fallback.
-fn materialize(bits: &PackedBits, weights: &[E], zero: &[bool]) -> Vec<E> {
+pub(crate) fn materialize(bits: &PackedBits, weights: &[E], zero: &[bool]) -> Vec<E> {
     if let Some(xs) = crate::simd_materialize::materialize_parallel(bits, weights, zero) {
         return xs;
     }

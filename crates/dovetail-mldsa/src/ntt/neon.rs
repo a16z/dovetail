@@ -1,15 +1,13 @@
 //! NEON form of the two transforms and of the sums of pointwise products,
 //! four coefficients per instruction.
 //!
-//! This is the only module of the crate that contains `unsafe` code, and it
-//! is compiled only for aarch64 builds with NEON enabled. Its four entry
-//! points are safe functions on whole polynomials, and each
-//! returns exactly what the scalar function of the parent module returns,
-//! bit for bit and not merely modulo `q`: every butterfly reads the values
-//! that the scalar loops give it, and the product below equals
-//! `montgomery_reduce` as an integer.
-//! The scalar functions remain the reference; the parent's tests compare
-//! the two on random and edge inputs.
+//! The module is compiled only for aarch64 builds with NEON enabled. Its four
+//! entry points are safe functions on whole polynomials, and each returns
+//! exactly what the scalar function of the parent module returns, bit for bit
+//! and not merely modulo `q`: every butterfly reads the values that the scalar
+//! loops give it, and the product below equals `montgomery_reduce` as an
+//! integer. The parent's tests compare both with the definitions of the
+//! transforms and of the product, and with each other.
 //!
 //! # The product
 //!
@@ -32,23 +30,23 @@
 //!
 //! # Layers
 //!
-//! Butterflies at distance 4 or more pair whole vectors and run here in
-//! NEON. Distances 2 and 1 pair coefficients inside one vector. In the
-//! forward transform they run as the same scalar loops as the reference. In
-//! the inverse transform they run in NEON on two vectors at a time: the
-//! coefficients of eight consecutive positions are regrouped so that the two
-//! sides of every butterfly meet in the same lane of two registers, with one
-//! twiddle per lane. A butterfly of these two layers stays inside its eight
-//! positions, so the values are those of the scalar loops.
+//! Butterflies at distance 4 or more pair whole vectors. Distances 2 and 1
+//! pair coefficients inside one vector, and both transforms run these layers
+//! on two vectors at a time: the coefficients of eight consecutive positions
+//! are regrouped so that the two sides of every butterfly meet in the same
+//! lane of two registers, with one multiplier per lane. A butterfly of these
+//! two layers stays inside its eight positions, so the values are those of the
+//! scalar loops.
 
 use core::arch::aarch64::{
     int32x4_t, vaddq_s32, vdupq_n_s32, vextq_s32, vhsubq_s32, vld1q_s32, vmulq_s32, vqdmulhq_s32,
-    vrev64q_s32, vst1q_s32, vsubq_s32, vuzp1q_s32, vuzp2q_s32,
+    vreinterpretq_s32_s64, vreinterpretq_s64_s32, vrev64q_s32, vst1q_s32, vsubq_s32, vuzp1q_s32,
+    vuzp2q_s32, vzip1q_s32, vzip1q_s64, vzip2q_s32, vzip2q_s64,
 };
 
 use super::{F, ZETAS};
 use crate::params::RING_DEGREE;
-use crate::reduce::{montgomery_reduce, QI, QINV};
+use crate::reduce::{QI, QINV};
 
 /// The twiddle table at one address, so that a layer borrows a part of it
 /// in the place of copying the constant.
@@ -63,9 +61,6 @@ const _: () = assert!(RING_DEGREE.is_multiple_of(LANES));
 
 /// Butterfly distances that pair whole vectors, in forward order.
 const VECTOR_DISTANCES: [usize; 6] = [128, 64, 32, 16, 8, 4];
-
-/// Butterfly distances inside one vector, in forward order.
-const SCALAR_DISTANCES: [usize; 2] = [2, 1];
 
 /// A fixed multiplier `c` with `c q^-1 mod 2^32`, so that the product needs
 /// no multiplication to find the low word of `x c`.
@@ -84,31 +79,34 @@ impl Multiplier {
     }
 }
 
-/// Positions that one step of the inverse layers of distances 1 and 2 reads
-/// and writes: two vectors.
+/// Positions that one step of the layers of distances 1 and 2 reads and
+/// writes: two vectors.
 const NEAR: usize = 2 * LANES;
 
 const _: () = assert!(RING_DEGREE.is_multiple_of(NEAR));
 
-/// Multipliers of the inverse butterflies of distances 1 and 2 on the eight
-/// positions `8 m .. 8 m + 8`, each with its product by `q^-1 mod 2^32`.
+/// Multipliers of the butterflies of distances 1 and 2 on the eight
+/// positions `8 m .. 8 m + 8`, each with its product by `q^-1 mod 2^32`. The
+/// two transforms order the lanes differently: see the functions that build
+/// their tables.
 #[derive(Clone, Copy)]
 struct NearTwiddles {
-    /// Distance 1: lane `i` holds the multiplier of the pair of positions
-    /// `8 m + 2 i` and `8 m + 2 i + 1`.
+    /// Distance 1: one multiplier for each of the four pairs of positions.
     pairs: [i32; LANES],
     pairs_times_qinv: [i32; LANES],
-    /// Distance 2: lanes 0 and 2 hold the multiplier of the positions
-    /// `8 m .. 8 m + 4`, lanes 1 and 3 that of `8 m + 4 .. 8 m + 8`.
+    /// Distance 2: the multiplier of the positions `8 m .. 8 m + 4` and that of
+    /// `8 m + 4 .. 8 m + 8`, in two lanes each.
     blocks: [i32; LANES],
     blocks_times_qinv: [i32; LANES],
 }
 
-/// The multipliers of [`NearTwiddles`] for every `m`. The scalar inverse
-/// numbers the twiddles downwards from 255: the pair `b` of distance 1 reads
-/// twiddle `255 - b`, the block `b` of distance 2 reads twiddle `127 - b`,
-/// and each multiplies by the negated twiddle. Twiddles are centered, so the
-/// negation cannot overflow.
+/// The multipliers of the inverse transform for every `m`. Lane `i` of
+/// `pairs` belongs to the positions `8 m + 2 i` and `8 m + 2 i + 1`, lanes 0
+/// and 2 of `blocks` to the first four positions and lanes 1 and 3 to the last
+/// four. The scalar inverse numbers the twiddles downwards from 255: the pair
+/// `b` of distance 1 reads twiddle `255 - b`, the block `b` of distance 2 reads
+/// twiddle `127 - b`, and each multiplies by the negated twiddle. Twiddles are
+/// centered, so the negation cannot overflow.
 const fn near_twiddles() -> [NearTwiddles; RING_DEGREE / NEAR] {
     let zero = [0_i32; LANES];
     let mut table = [NearTwiddles {
@@ -136,6 +134,37 @@ const fn near_twiddles() -> [NearTwiddles; RING_DEGREE / NEAR] {
 
 static NEAR_TWIDDLES: [NearTwiddles; RING_DEGREE / NEAR] = near_twiddles();
 
+/// The multipliers of the forward transform for every `m`.
+const fn fwd_near_twiddles() -> [NearTwiddles; RING_DEGREE / NEAR] {
+    let zero = [0_i32; LANES];
+    let mut table = [NearTwiddles {
+        pairs: zero,
+        pairs_times_qinv: zero,
+        blocks: zero,
+        blocks_times_qinv: zero,
+    }; RING_DEGREE / NEAR];
+    let mut m = 0;
+    while m < RING_DEGREE / NEAR {
+        // Distance 2: lanes 0 and 1 hold block `2m`, lanes 2 and 3 hold block `2m + 1`.
+        let b0 = Multiplier::new(ZETAS[64 + 2 * m]);
+        let b1 = Multiplier::new(ZETAS[64 + 2 * m + 1]);
+        table[m].blocks = [b0.value, b0.value, b1.value, b1.value];
+        table[m].blocks_times_qinv = [b0.times_qinv, b0.times_qinv, b1.times_qinv, b1.times_qinv];
+        // Distance 1 after `vuzp1`/`vuzp2` on `lo2=[0,1,4,5], hi2=[2,3,6,7]`:
+        // lanes hold pairs (0,1), (4,5), (2,3), (6,7) -> indices 4m+0, 4m+2, 4m+1, 4m+3.
+        let p0 = Multiplier::new(ZETAS[128 + 4 * m]);
+        let p1 = Multiplier::new(ZETAS[128 + 4 * m + 1]);
+        let p2 = Multiplier::new(ZETAS[128 + 4 * m + 2]);
+        let p3 = Multiplier::new(ZETAS[128 + 4 * m + 3]);
+        table[m].pairs = [p0.value, p2.value, p1.value, p3.value];
+        table[m].pairs_times_qinv = [p0.times_qinv, p2.times_qinv, p1.times_qinv, p3.times_qinv];
+        m += 1;
+    }
+    table
+}
+
+static FWD_NEAR_TWIDDLES: [NearTwiddles; RING_DEGREE / NEAR] = fwd_near_twiddles();
+
 /// In-place forward transform; equal to the scalar forward transform.
 pub(super) fn forward(a: &mut [i32; RING_DEGREE]) {
     for len in VECTOR_DISTANCES {
@@ -152,16 +181,15 @@ pub(super) fn forward(a: &mut [i32; RING_DEGREE]) {
             }
         }
     }
-    for len in SCALAR_DISTANCES {
-        let first = RING_DEGREE / 2 / len;
-        for (block, &zeta) in a.chunks_exact_mut(2 * len).zip(&TWIDDLES[first..]) {
-            let (low, high) = block.split_at_mut(len);
-            for (x, y) in low.iter_mut().zip(high) {
-                let t = montgomery_reduce(i64::from(zeta) * i64::from(*y));
-                *y = *x - t;
-                *x += t;
-            }
-        }
+    let (vectors, _) = a.as_chunks_mut::<LANES>();
+    for (pair, twiddles) in vectors
+        .as_chunks_mut::<2>()
+        .0
+        .iter_mut()
+        .zip(&FWD_NEAR_TWIDDLES)
+    {
+        let [first, second] = pair;
+        forward_near_step(first, second, twiddles);
     }
 }
 
@@ -309,6 +337,50 @@ fn add_turned_products_step(sum: &mut [i32; LANES], x: &[i32; LANES], y: &[i32; 
         let product = montgomery_product(turned, vld1q_s32(y.as_ptr()));
         let total = vaddq_s32(vld1q_s32(sum.as_ptr()), product);
         vst1q_s32(sum.as_mut_ptr(), total);
+    }
+}
+
+/// The forward butterflies of distance 2 and then distance 1 on eight
+/// consecutive positions, `first` holding the first four.
+#[inline]
+fn forward_near_step(first: &mut [i32; LANES], second: &mut [i32; LANES], twiddles: &NearTwiddles) {
+    // SAFETY: NEON is enabled for this module; each pointer comes from an exclusive
+    // `[i32; 4]` reference and both loads precede both stores.
+    unsafe {
+        let a = vld1q_s32(first.as_ptr());
+        let b = vld1q_s32(second.as_ptr());
+        // Distance 2: x = [0, 1, 4, 5], y = [2, 3, 6, 7].
+        let a64 = vreinterpretq_s64_s32(a);
+        let b64 = vreinterpretq_s64_s32(b);
+        let x2 = vreinterpretq_s32_s64(vzip1q_s64(a64, b64));
+        let y2 = vreinterpretq_s32_s64(vzip2q_s64(a64, b64));
+        let t2 = montgomery_mul_lanes(
+            y2,
+            vld1q_s32(twiddles.blocks.as_ptr()),
+            vld1q_s32(twiddles.blocks_times_qinv.as_ptr()),
+        );
+        let lo2 = vaddq_s32(x2, t2); // [0', 1', 4', 5']
+        let hi2 = vsubq_s32(x2, t2); // [2', 3', 6', 7']
+                                     // Distance 1: x1 = [0', 4', 2', 6'], y1 = [1', 5', 3', 7'].
+        let x1 = vuzp1q_s32(lo2, hi2);
+        let y1 = vuzp2q_s32(lo2, hi2);
+        let t1 = montgomery_mul_lanes(
+            y1,
+            vld1q_s32(twiddles.pairs.as_ptr()),
+            vld1q_s32(twiddles.pairs_times_qinv.as_ptr()),
+        );
+        let even = vaddq_s32(x1, t1); // [0'', 4'', 2'', 6'']
+        let odd = vsubq_s32(x1, t1); // [1'', 5'', 3'', 7'']
+        let p0 = vreinterpretq_s64_s32(vzip1q_s32(even, odd)); // [0'', 1'', 4'', 5'']
+        let p1 = vreinterpretq_s64_s32(vzip2q_s32(even, odd)); // [2'', 3'', 6'', 7'']
+        vst1q_s32(
+            first.as_mut_ptr(),
+            vreinterpretq_s32_s64(vzip1q_s64(p0, p1)),
+        );
+        vst1q_s32(
+            second.as_mut_ptr(),
+            vreinterpretq_s32_s64(vzip2q_s64(p0, p1)),
+        );
     }
 }
 

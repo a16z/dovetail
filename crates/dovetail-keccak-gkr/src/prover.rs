@@ -5,30 +5,33 @@
 //! One layer makes three passes over the bits of the states it reduces to:
 //!
 //! 1. the product polynomial, before its evaluation point `s` is known;
-//! 2. the first sumcheck rounds, over the packs of half a block, as sums of bit-level products;
-//! 3. one field element per half block and position, for the rounds that remain.
+//! 2. the first `SKIP = 3` sumcheck rounds, over groups of 8 packs (four groups per block),
+//!    as sums of bit-level products;
+//! 3. one standard-basis `GF(2^128)` element per group and position (`Tables` / `Tail`),
+//!    for the rounds that remain.
 //!
-//! From `s` on, everything stays in the power basis of `s` ([`crate::power`]) until the tables
-//! are down to one row.
+//! Note on scratch memory: reducing `SKIP` from 4 to 3 doubles the scratch table
+//! (`1.5 * 2^(y_vars - 3) * 3200 * 8` bytes: 150 MiB at 32,768 records ML-DSA-44;
+//! 300 MiB at 65,536 ML-DSA-44 and 600 MiB at 65,536 ML-DSA-65/87) in exchange for
+//! cutting `Skip` and `Tables` work across both ARM and x86.
 
+use crate::basis::{Element, PowerBasis};
 use crate::primitives::field::gf2_64::mul_wide;
 use crate::primitives::field::{F, FIELD_BITS, FIELD_WORDS, WORD_BITS};
 use crate::primitives::multilinear::{eq_table, poly_eval};
 use crate::transcript::ProverState;
 use crate::transcript::{Draw, RoundForm};
 
-use crate::basis::PolyEval;
 use crate::keccak::{along, linear_transpose, BITS, LOCAL_VARS};
 use crate::kernels::{GROUP, PACKS, SKIP};
-use crate::power::{get, mul_wide2, set, Element, PowerField};
 use crate::protocol::{chi_weights, mu_at, Claim};
-use crate::rmfe::{PROD_BITS, RMFE};
+use crate::rmfe::PROD_BITS;
 use crate::witness::BLOCK_WORDS;
 
 /// The pattern index of a binary assignment.
 fn ternary(b: usize) -> usize {
     (0..SKIP).fold(0, |acc, k| {
-        acc + (b >> k & 1) * 3usize.pow(u32::try_from(k).expect("four variables"))
+        acc + (b >> k & 1) * 3usize.pow(u32::try_from(k).expect("SKIP fits u32"))
     })
 }
 
@@ -55,10 +58,10 @@ const DIGITS_PER_WORD: usize = WORD_BITS / DIGIT_BITS;
 const PRODUCT_STORAGE_BITS: usize = PROD_BITS.next_multiple_of(DIGIT_BITS);
 /// Bits in all product packs of a block position.
 const PAYLOAD_BITS: usize = PRODUCT_STORAGE_BITS * PACKS;
-/// Bits in one half-block's product packs, after folding the high pack coordinate.
-const HALF_PAYLOAD_BITS: usize = PAYLOAD_BITS / 2;
-/// Words in one half-block's packed products.
-const HALF_PAYLOAD_WORDS: usize = HALF_PAYLOAD_BITS / WORD_BITS;
+/// Bits in one group's product packs (`8` packs x 48 bits = 384 bits = 6 u64 words).
+const GROUP_PAYLOAD_BITS: usize = PAYLOAD_BITS / crate::kernels::GROUPS_PER_BLOCK;
+/// Words in one group's packed products (`6` u64 words).
+const GROUP_PAYLOAD_WORDS: usize = GROUP_PAYLOAD_BITS / WORD_BITS;
 /// Storage words per cache-line-aligned product chunk (64 bytes = 8 words).
 const CHUNK_WORDS: usize = 8;
 /// Cache-line-aligned chunks covering all packed products of a block position (`3 * 8 = 24` words).
@@ -69,7 +72,7 @@ const _: () =
     assert!(PRODUCT_STORAGE_BITS == 48 && DIGIT_BITS == 8 && WORD_BITS.is_multiple_of(DIGIT_BITS));
 const _: () = assert!(PACKS.is_multiple_of(4));
 const _: () = assert!(CHUNKS * CHUNK_WORDS * WORD_BITS == PAYLOAD_BITS);
-const _: () = assert!(HALF_PAYLOAD_WORDS * WORD_BITS == HALF_PAYLOAD_BITS);
+const _: () = assert!(GROUP_PAYLOAD_WORDS * WORD_BITS == GROUP_PAYLOAD_BITS);
 #[cfg(aarch64_neon_le)]
 const _: () = assert!(CHUNK_WORDS.is_multiple_of(2));
 
@@ -98,11 +101,13 @@ impl ProductChunk {
                 p[2] >> 32 | p[3] << 16,
             ];
         }
-        [
-            Self(words[0..CHUNK_WORDS].try_into().unwrap()),
-            Self(words[CHUNK_WORDS..2 * CHUNK_WORDS].try_into().unwrap()),
-            Self(words[2 * CHUNK_WORDS..3 * CHUNK_WORDS].try_into().unwrap()),
-        ]
+        std::array::from_fn(|c| {
+            Self(
+                words[c * CHUNK_WORDS..(c + 1) * CHUNK_WORDS]
+                    .try_into()
+                    .unwrap(),
+            )
+        })
     }
 
     #[cfg(any(test, not(aarch64_neon_le)))]
@@ -226,6 +231,7 @@ impl DigitBuckets {
 
 mod bit_passes;
 mod groups;
+mod std_gf128;
 use groups::Groups;
 
 #[cfg(aarch64_neon_le)]
@@ -248,10 +254,8 @@ impl<'a> Layer<'a> {
 const TABLE_WORDS: usize = FIELD_WORDS + 1;
 /// Words in a weighted Skip product, multiplied by its group weight.
 const SKIP_SUM_WORDS: usize = TABLE_WORDS + FIELD_WORDS;
-/// Words in a reduced pair dot product multiplied by its equality weight.
-const ROUND_SUM_WORDS: usize = 2 * FIELD_WORDS;
 
-/// A table row in the power basis, with words stored in separate position planes.
+/// A table row in standard GF(2^128) coordinates, with words stored in separate position planes.
 const ROW: usize = FIELD_WORDS * BITS;
 const FACTOR_TILE: usize = 64;
 const FACTOR_WORDS: usize = FIELD_WORDS * FACTOR_TILE;
@@ -277,9 +281,10 @@ impl Layer<'_> {
         self.blocks.len()
     }
 
-    /// The table the remaining rounds fold, a row per group: `T[j]`, the value at `s` of position
-    /// `j`'s embeddings, folded over the group's packs at `rhos`. A block's two groups are the
-    /// first of those rounds' pairs, so its round values are summed while the rows are at hand.
+    /// The table the remaining rounds fold, a row per group (4 groups per block for `SKIP = 3`):
+    /// `T[j]`, the value at `s` of position `j`'s embeddings, folded over the group's packs at
+    /// `rhos`. A block's four groups form two pairs for the first folding round, so its round
+    /// values are summed while the rows are at hand.
     ///
     /// Rows of pieces that hold no data are zero, and so is their product. Only those that
     /// [`Round::fold`] reads are written; the rows after them keep what an earlier layer left.
@@ -288,12 +293,8 @@ impl Layer<'_> {
         reason = "the names differ by the index they carry"
     )]
     fn table(&self, round: &Round, rhos: &[F], eq: &[F], table: &mut [u64], one: One) -> (F, F, F) {
-        let byte_tables_vec = build_table_fold_bytes(round.field, rhos);
-        let byte_tables: &[[Element; 256]; 2 * GROUP] = byte_tables_vec
-            .as_slice()
-            .try_into()
-            .expect("2 * GROUP byte tables");
-        let data = 2 * self.n_tasks();
+        let fold_tables = std_gf128::FoldTables::new(round.s, rhos);
+        let data = crate::kernels::GROUPS_PER_BLOCK * self.n_tasks();
         let read = read_rows(data, table.len() / ROW);
         table[data * ROW..read * ROW].fill(0);
         let ptr = crate::parallel::SendPtr(table.as_mut_ptr());
@@ -303,40 +304,67 @@ impl Layer<'_> {
             RoundSums::default,
             |(), sums, task| {
                 let (row, block) = self.block(task);
-                // SAFETY: each index owns its two rows; the helper folds an index once.
-                let rows = unsafe { ptr.slice(2 * row * ROW, 2 * ROW) };
-                let (row0, row1) = rows.split_at_mut(ROW);
-                let (mut zero, mut infinity, mut endpoint) = ([0u64; 6], [0u64; 6], [0u64; 6]);
+                // SAFETY: each index owns its 4 rows; the helper folds an index once.
+                let rows = unsafe { ptr.slice(4 * row * ROW, 4 * ROW) };
+                let (pair0, pair1) = rows.split_at_mut(2 * ROW);
+                let (row0, row1) = pair0.split_at_mut(ROW);
+                let (row2, row3) = pair1.split_at_mut(ROW);
+                let (mut z0, mut i0, mut e0) = (
+                    crate::primitives::field::Unreduced::ZERO,
+                    crate::primitives::field::Unreduced::ZERO,
+                    crate::primitives::field::Unreduced::ZERO,
+                );
+                let (mut z1, mut i1, mut e1) = (
+                    crate::primitives::field::Unreduced::ZERO,
+                    crate::primitives::field::Unreduced::ZERO,
+                    crate::primitives::field::Unreduced::ZERO,
+                );
                 for r in 0..KECCAK_ROWS {
                     let start = r * KECCAK_ROW_BITS;
                     let (r0_lo, r0_hi) = row0.split_at_mut(BITS);
                     let (r1_lo, r1_hi) = row1.split_at_mut(BITS);
+                    let (r2_lo, r2_hi) = row2.split_at_mut(BITS);
+                    let (r3_lo, r3_hi) = row3.split_at_mut(BITS);
                     let d0_lo = &mut r0_lo[start..start + KECCAK_ROW_BITS];
                     let d0_hi = &mut r0_hi[start..start + KECCAK_ROW_BITS];
                     let d1_lo = &mut r1_lo[start..start + KECCAK_ROW_BITS];
                     let d1_hi = &mut r1_hi[start..start + KECCAK_ROW_BITS];
-                    for j_off in 0..KECCAK_ROW_BITS {
-                        let w = words(block, start + j_off);
-                        let e0 =
-                            fold_block_half(w[..4].try_into().expect("first half"), byte_tables);
-                        let e1 =
-                            fold_block_half(w[4..].try_into().expect("second half"), byte_tables);
-                        d0_lo[j_off] = e0[0];
-                        d0_hi[j_off] = e0[1];
-                        d1_lo[j_off] = e1[0];
-                        d1_hi[j_off] = e1[1];
-                    }
+                    let d2_lo = &mut r2_lo[start..start + KECCAK_ROW_BITS];
+                    let d2_hi = &mut r2_hi[start..start + KECCAK_ROW_BITS];
+                    let d3_lo = &mut r3_lo[start..start + KECCAK_ROW_BITS];
+                    let d3_hi = &mut r3_hi[start..start + KECCAK_ROW_BITS];
+                    std_gf128::fold_keccak_row_groups(
+                        block,
+                        start,
+                        &fold_tables,
+                        [
+                            (d0_lo, d0_hi),
+                            (d1_lo, d1_hi),
+                            (d2_lo, d2_hi),
+                            (d3_lo, d3_hi),
+                        ],
+                    );
                     round.add_keccak_row_dots(
-                        &mut zero,
-                        &mut infinity,
-                        &mut endpoint,
+                        &mut z0,
+                        &mut i0,
+                        &mut e0,
                         r,
                         (d0_lo, d0_hi),
                         (d1_lo, d1_hi),
                         one,
                     );
+                    round.add_keccak_row_dots(
+                        &mut z1,
+                        &mut i1,
+                        &mut e1,
+                        r,
+                        (d2_lo, d2_hi),
+                        (d3_lo, d3_hi),
+                        one,
+                    );
                 }
-                round.accumulate_pair(sums, &zero, &infinity, &endpoint, eq[row], one);
+                round.accumulate_pair(sums, z0, i0, e0, eq[2 * row], one);
+                round.accumulate_pair(sums, z1, i1, e1, eq[2 * row + 1], one);
             },
             RoundSums::merge,
         );
@@ -344,95 +372,54 @@ impl Layer<'_> {
     }
 }
 
-/// Precompute reduced byte lookup tables for `sum_{q=0}^{GROUP-1} embed(u16_q) * fold[q]`
-/// modulo the power-basis minimal polynomial, replacing per-position `embed`, `fold_group`,
-/// and `reduce_row` with 32 byte-indexed XOR lookups per half-block position.
-fn build_table_fold_bytes(field: &PowerField, rhos: &[F]) -> Vec<[Element; 256]> {
-    let fold: Vec<Element> = eq_table(rhos).iter().map(|&e| field.encode(e)).collect();
-    let mut tables = vec![[[0u64; FIELD_WORDS]; 256]; 2 * GROUP];
-    for (q, weight) in fold.iter().enumerate() {
-        for half_byte in 0..2 {
-            let table = &mut tables[2 * q + half_byte];
-            for bit in 0..8 {
-                let basis = field.mul_poly_u32(weight, RMFE.emb[8 * half_byte + bit]);
-                let step = 1usize << bit;
-                for idx in 0..step {
-                    let prev = table[idx];
-                    table[step + idx] = [prev[0] ^ basis[0], prev[1] ^ basis[1]];
-                }
-            }
-        }
-    }
-    tables
-}
-
-/// Fold four 64-bit words (16 packed 16-bit RMFE inputs = 32 little-endian bytes) directly
-/// into a reduced power-basis element via the precomputed byte tables.
-#[inline(always)]
-fn fold_block_half(words: &[u64; 4], tables: &[[Element; 256]; 2 * GROUP]) -> Element {
-    let mut a0 = 0u64;
-    let mut a1 = 0u64;
-    for (wi, &word) in words.iter().enumerate() {
-        let b = word.to_le_bytes();
-        let t = &tables[8 * wi..8 * wi + 8];
-        let e0 = t[0][usize::from(b[0])];
-        let e1 = t[1][usize::from(b[1])];
-        let e2 = t[2][usize::from(b[2])];
-        let e3 = t[3][usize::from(b[3])];
-        let e4 = t[4][usize::from(b[4])];
-        let e5 = t[5][usize::from(b[5])];
-        let e6 = t[6][usize::from(b[6])];
-        let e7 = t[7][usize::from(b[7])];
-        a0 ^= ((e0[0] ^ e1[0]) ^ (e2[0] ^ e3[0])) ^ ((e4[0] ^ e5[0]) ^ (e6[0] ^ e7[0]));
-        a1 ^= ((e0[1] ^ e1[1]) ^ (e2[1] ^ e3[1])) ^ ((e4[1] ^ e5[1]) ^ (e6[1] ^ e7[1]));
-    }
-    [a0, a1]
-}
-
-/// The sums a round accumulates, unreduced: values at zero, infinity, and one.
+/// The sums a round accumulates, unreduced in standard `GF(2^128)`: values at zero, infinity, and one.
 #[derive(Clone, Copy, Default)]
 struct RoundSums(
-    [u64; ROUND_SUM_WORDS],
-    [u64; ROUND_SUM_WORDS],
-    [u64; ROUND_SUM_WORDS],
+    crate::primitives::field::Unreduced,
+    crate::primitives::field::Unreduced,
+    crate::primitives::field::Unreduced,
 );
 
 impl RoundSums {
     fn merge(mut self, other: Self) -> Self {
-        for i in 0..ROUND_SUM_WORDS {
-            self.0[i] ^= other.0[i];
-            self.1[i] ^= other.1[i];
-            self.2[i] ^= other.2[i];
-        }
+        self.0 ^= other.0;
+        self.1 ^= other.1;
+        self.2 ^= other.2;
         self
     }
 }
 
 /// What a round needs of the claim, by word as a table row is: the position weights, and each
-/// position's constant `kappa * weights[j + 2]`.
-struct Round<'a> {
-    field: &'a PowerField,
-    eval: PolyEval,
-    kappa: Element,
+/// position's constant `kappa * weights[j + 2]`, stored directly in standard `GF(2^128)`.
+struct Round {
+    s: F,
+    kappa: F,
     tiles: Vec<([u64; FACTOR_WORDS], [u64; FACTOR_WORDS])>,
 }
 
-impl<'a> Round<'a> {
-    fn new(field: &'a PowerField, claim: &Claim, s: F, kappa: F) -> Self {
+/// Store entry `j` of a row laid out by word: word `k` at `k * width + j`.
+#[inline(always)]
+fn set(row: &mut [u64], width: usize, j: usize, value: &[u64; FIELD_WORDS]) {
+    for k in 0..FIELD_WORDS {
+        row[k * width + j] = value[k];
+    }
+}
+
+impl Round {
+    fn new(claim: &Claim, s: F, kappa: F) -> Self {
         let (mut weights, mut constant) = (vec![0u64; ROW], vec![0u64; ROW]);
         for j in 0..BITS {
-            set(&mut weights, BITS, j, &field.encode(claim.weights[j]));
+            set(&mut weights, BITS, j, &claim.weights[j].limbs());
             set(
                 &mut constant,
                 BITS,
                 j,
-                &field.encode(kappa * claim.weights[along(j, 2)]),
+                &(kappa * claim.weights[along(j, 2)]).limbs(),
             );
         }
         Self {
-            field,
-            eval: PolyEval::new(s, ROUND_SUM_WORDS * size_of::<u64>()),
-            kappa: field.encode(kappa),
+            s,
+            kappa,
             tiles: (0..BITS / FACTOR_TILE)
                 .map(|lane| {
                     let tile = |row: &[u64]| {
@@ -446,13 +433,13 @@ impl<'a> Round<'a> {
         }
     }
 
-    /// Accumulate the unreduced 6-word three-way dots for the five lanes of Keccak row `r`.
+    /// Accumulate the unreduced standard-basis three-way dots for the five lanes of Keccak row `r`.
     #[allow(clippy::too_many_arguments)]
     fn add_keccak_row_dots(
         &self,
-        zero: &mut [u64; 6],
-        infinity: &mut [u64; 6],
-        endpoint: &mut [u64; 6],
+        zero: &mut crate::primitives::field::Unreduced,
+        infinity: &mut crate::primitives::field::Unreduced,
+        endpoint: &mut crate::primitives::field::Unreduced,
         r: usize,
         t0: (&[u64], &[u64]),
         t1: (&[u64], &[u64]),
@@ -464,7 +451,7 @@ impl<'a> Round<'a> {
             let (weights, constant) = &self.tiles[base_lane + x];
             let s1 = ((x + 1) % KECCAK_ROWS) * FACTOR_TILE;
             let s2 = ((x + 2) % KECCAK_ROWS) * FACTOR_TILE;
-            PowerField::chi_lane_dots(
+            std_gf128::chi_lane_dots(
                 zero,
                 infinity,
                 endpoint,
@@ -474,46 +461,39 @@ impl<'a> Round<'a> {
                 (&t1.0[s1..s1 + FACTOR_TILE], &t1.1[s1..s1 + FACTOR_TILE]),
                 (&t0.0[s2..s2 + FACTOR_TILE], &t0.1[s2..s2 + FACTOR_TILE]),
                 (&t1.0[s2..s2 + FACTOR_TILE], &t1.1[s2..s2 + FACTOR_TILE]),
-                &self.kappa,
+                self.kappa,
                 FACTOR_TILE,
                 direct,
             );
         }
     }
 
-    /// Reduce the accumulated 6-word pair dots to field elements, scale by `eq`, and add into `sums`.
-    #[allow(
-        clippy::needless_range_loop,
-        reason = "the loop is written over the index"
-    )]
+    /// Reduce the accumulated pair dots to `F`, scale by `eq`, and add into `sums`.
+    #[allow(clippy::unused_self)]
     fn accumulate_pair(
         &self,
         sums: &mut RoundSums,
-        zero: &[u64; 6],
-        infinity: &[u64; 6],
-        endpoint: &[u64; 6],
+        zero: crate::primitives::field::Unreduced,
+        infinity: crate::primitives::field::Unreduced,
+        endpoint: crate::primitives::field::Unreduced,
         eq: F,
         one: One,
     ) {
-        let weight = self.field.encode(eq);
-        let z = mul_wide2(&self.field.reduce6(zero), &weight);
-        let i = mul_wide2(&self.field.reduce6(infinity), &weight);
-        for k in 0..ROUND_SUM_WORDS {
-            sums.0[k] ^= z[k];
-            sums.1[k] ^= i[k];
-        }
+        sums.0.add_product(zero.reduce(), eq);
+        sums.1.add_product(infinity.reduce(), eq);
         if matches!(one, One::Direct) {
-            let e = mul_wide2(&self.field.reduce6(endpoint), &weight);
-            for k in 0..ROUND_SUM_WORDS {
-                sums.2[k] ^= e[k];
-            }
+            sums.2.add_product(endpoint.reduce(), eq);
         }
     }
 
     #[cfg(test)]
     fn add_pair(&self, sums: &mut RoundSums, pair: &[u64], eq: F, one: One) {
         let (row0, row1) = pair.split_at(ROW);
-        let (mut zero, mut infinity, mut endpoint) = ([0u64; 6], [0u64; 6], [0u64; 6]);
+        let (mut zero, mut infinity, mut endpoint) = (
+            crate::primitives::field::Unreduced::ZERO,
+            crate::primitives::field::Unreduced::ZERO,
+            crate::primitives::field::Unreduced::ZERO,
+        );
         for r in 0..KECCAK_ROWS {
             let start = r * KECCAK_ROW_BITS;
             self.add_keccak_row_dots(
@@ -532,24 +512,16 @@ impl<'a> Round<'a> {
                 one,
             );
         }
-        self.accumulate_pair(sums, &zero, &infinity, &endpoint, eq, one);
+        self.accumulate_pair(sums, zero, infinity, endpoint, eq, one);
     }
 
+    #[allow(clippy::unused_self)]
     fn finish(&self, sums: &RoundSums) -> (F, F, F) {
-        (
-            self.eval.eval(&sums.0),
-            self.eval.eval(&sums.1),
-            self.eval.eval(&sums.2),
-        )
+        (sums.0.reduce(), sums.1.reduce(), sums.2.reduce())
     }
 
     /// Fold the rows of `src` in pairs into `dst`, and sum the next round's values over the
     /// pairs of what was just written.
-    ///
-    /// Rows of `src` from `data` on hold no data: those that [`read_rows`] counts are zero and
-    /// the others are not read. A pair of zero rows folds to zero rows, whose pair adds
-    /// nothing to the sums, so only the rows read are folded. Returns the sums and the rows of
-    /// `dst` that may hold data, and leaves `dst` as it requires `src`.
     #[allow(
         clippy::similar_names,
         reason = "the names differ by the index they carry"
@@ -560,14 +532,16 @@ impl<'a> Round<'a> {
         src: &[u64],
         dst: &mut [u64],
         data: usize,
-        rho: &Element,
+        rho: F,
         eq: &[F],
         one: One,
     ) -> ((F, F, F), usize) {
         let rows = src.len() / (2 * ROW);
         if rows == 1 {
-            self.field
-                .fold_row(&mut dst[..ROW], &src[..ROW], &src[ROW..], rho, BITS);
+            let (dst0, dst1) = dst[..ROW].split_at_mut(BITS);
+            let (lo0, lo1) = src[..ROW].split_at(BITS);
+            let (hi0, hi1) = src[ROW..2 * ROW].split_at(BITS);
+            std_gf128::fold_row_planes((dst0, dst1), (lo0, lo1), (hi0, hi1), rho, BITS);
             return ((F::ZERO, F::ZERO, F::ZERO), 1);
         }
         let folded = read_rows(data, 2 * rows) / 2;
@@ -599,7 +573,7 @@ impl<'a> Round<'a> {
                     };
                     let q0 = &src[4 * t * ROW..][..2 * ROW];
                     let q1 = &src[(4 * t + 2) * ROW..][..2 * ROW];
-                    self.field.fold_row_planes(
+                    std_gf128::fold_row_planes(
                         (d00, d01),
                         (
                             &q0[start..start + KECCAK_ROW_BITS],
@@ -612,7 +586,7 @@ impl<'a> Round<'a> {
                         rho,
                         KECCAK_ROW_BITS,
                     );
-                    self.field.fold_row_planes(
+                    std_gf128::fold_row_planes(
                         (d10, d11),
                         (
                             &q1[start..start + KECCAK_ROW_BITS],
@@ -625,7 +599,11 @@ impl<'a> Round<'a> {
                         rho,
                         KECCAK_ROW_BITS,
                     );
-                    let (mut zero, mut infinity, mut endpoint) = ([0u64; 6], [0u64; 6], [0u64; 6]);
+                    let (mut zero, mut infinity, mut endpoint) = (
+                        crate::primitives::field::Unreduced::ZERO,
+                        crate::primitives::field::Unreduced::ZERO,
+                        crate::primitives::field::Unreduced::ZERO,
+                    );
                     self.add_keccak_row_dots(
                         &mut zero,
                         &mut infinity,
@@ -635,7 +613,7 @@ impl<'a> Round<'a> {
                         (d10, d11),
                         one,
                     );
-                    self.accumulate_pair(sums, &zero, &infinity, &endpoint, eq[t], one);
+                    self.accumulate_pair(sums, zero, infinity, endpoint, eq[t], one);
                 },
                 RoundSums::merge,
             )
@@ -650,7 +628,11 @@ impl<'a> Round<'a> {
                     let (row0, row1) = pair.split_at_mut(ROW);
                     let q0 = &src[4 * t * ROW..][..2 * ROW];
                     let q1 = &src[(4 * t + 2) * ROW..][..2 * ROW];
-                    let (mut zero, mut infinity, mut endpoint) = ([0u64; 6], [0u64; 6], [0u64; 6]);
+                    let (mut zero, mut infinity, mut endpoint) = (
+                        crate::primitives::field::Unreduced::ZERO,
+                        crate::primitives::field::Unreduced::ZERO,
+                        crate::primitives::field::Unreduced::ZERO,
+                    );
                     for r in 0..KECCAK_ROWS {
                         let start = r * KECCAK_ROW_BITS;
                         let (r00, r01) = row0.split_at_mut(BITS);
@@ -659,7 +641,7 @@ impl<'a> Round<'a> {
                         let d01 = &mut r01[start..start + KECCAK_ROW_BITS];
                         let d10 = &mut r10[start..start + KECCAK_ROW_BITS];
                         let d11 = &mut r11[start..start + KECCAK_ROW_BITS];
-                        self.field.fold_row_planes(
+                        std_gf128::fold_row_planes(
                             (d00, d01),
                             (
                                 &q0[start..start + KECCAK_ROW_BITS],
@@ -672,7 +654,7 @@ impl<'a> Round<'a> {
                             rho,
                             KECCAK_ROW_BITS,
                         );
-                        self.field.fold_row_planes(
+                        std_gf128::fold_row_planes(
                             (d10, d11),
                             (
                                 &q1[start..start + KECCAK_ROW_BITS],
@@ -695,7 +677,7 @@ impl<'a> Round<'a> {
                             one,
                         );
                     }
-                    self.accumulate_pair(sums, &zero, &infinity, &endpoint, eq[t], one);
+                    self.accumulate_pair(sums, zero, infinity, endpoint, eq[t], one);
                 },
                 RoundSums::merge,
             )
@@ -777,13 +759,13 @@ pub fn prove_layer(
     ps.add_scalars(&product);
     let s = ps.sample_at(Draw::ProductPoint);
     let kappa = mu_at(s).iter().copied().sum::<F>();
-    let field = PowerField::new(s).ok_or(crate::ProveError::SubfieldChallenge)?;
+    let basis = PowerBasis::new(s).ok_or(crate::ProveError::SubfieldChallenge)?;
 
     // The packs of a group, from sums of bit-level products. Each pack's sum is already folded
-    // over both halves of a block.
+    // over all four groups of a block.
     let binary: [F; GROUP] = std::array::from_fn(|q| poly_eval(&per_group[q], s));
     let mut sums =
-        tracing::info_span!("Skip").in_scope(|| Isa::skip_sums(layer, claim, &field, s, &binary));
+        tracing::info_span!("Skip").in_scope(|| Isa::skip_sums(layer, claim, &basis, s, &binary));
     let mut scale = F::ONE;
     let mut value = poly_eval(&product, s);
     let mut point = Vec::with_capacity(claim.point.len());
@@ -810,9 +792,8 @@ pub fn prove_layer(
             .collect();
     }
 
-    // The groups, blocks and pieces, on a table in the power basis. Each pass over it writes
-    // the rows of one round and sums that round's values over them.
-    let round = Round::new(&field, claim, s, kappa);
+    // The groups, blocks and pieces, directly on a standard-basis GF(2^128) table.
+    let round = Round::new(claim, s, kappa);
     let rows = 1usize << (claim.point.len() - SKIP);
     let (mut src, mut dst) = scratch.0.split_at_mut(rows * ROW);
     let mut values = tracing::info_span!("Tables").in_scope(|| {
@@ -829,8 +810,8 @@ pub fn prove_layer(
         )
     });
     let tail = tracing::info_span!("Tail").entered();
-    // The rows of the table that may hold data: two per block.
-    let mut data = 2 * layer.n_tasks();
+    // The rows of the table that may hold data: four per block for SKIP = 3.
+    let mut data = crate::kernels::GROUPS_PER_BLOCK * layer.n_tasks();
     for i in SKIP..claim.point.len() {
         // Only a zero incoming coordinate needs a direct h(1) evaluation.
         // No division by the accumulated equality factor is required.
@@ -852,7 +833,7 @@ pub fn prove_layer(
             &src[..live],
             &mut dst[..live / 2],
             data,
-            &field.encode(rho),
+            rho,
             &later,
             if claim.point.get(i + 1) == Some(&F::ZERO) {
                 One::Direct
@@ -866,7 +847,7 @@ pub fn prove_layer(
     drop(tail);
 
     let standard = (0..BITS)
-        .map(|j| field.to_field(&get(table, BITS, j)))
+        .map(|j| F::new(table[j], table[BITS + j]))
         .collect();
     Ok(finish_layer(ps, claim, s, scale, point, standard))
 }
@@ -935,40 +916,14 @@ fn add_mul(total: &mut [u64; SKIP_SUM_WORDS], a: &[u64; TABLE_WORDS], b: &Elemen
     }
 }
 
-/// The layer whose two bit-level passes [`prove_layer`] calls. Where the kernels are fixed when
-/// the program is compiled it is [`Layer`] itself. An `x86_64` build that does not enable the
-/// wide kernels' features chooses the kernels when the program runs, and its passes are
-/// those of the `x86_rt` module.
-#[cfg(not(all(
-    target_arch = "x86_64",
-    not(all(
-        target_feature = "avx512f",
-        target_feature = "avx512bw",
-        target_feature = "vpclmulqdq",
-        target_feature = "gfni"
-    ))
-)))]
+/// The layer whose two bit-level passes [`prove_layer`] calls: [`Layer`] itself, except on
+/// `x86_64`, where the passes are those of `x86_rt` and take their kernels when the program runs.
+#[cfg(not(target_arch = "x86_64"))]
 use Layer as Isa;
 
-#[cfg(all(
-    target_arch = "x86_64",
-    not(all(
-        target_feature = "avx512f",
-        target_feature = "avx512bw",
-        target_feature = "vpclmulqdq",
-        target_feature = "gfni"
-    ))
-))]
+#[cfg(target_arch = "x86_64")]
 mod x86_rt;
-#[cfg(all(
-    target_arch = "x86_64",
-    not(all(
-        target_feature = "avx512f",
-        target_feature = "avx512bw",
-        target_feature = "vpclmulqdq",
-        target_feature = "gfni"
-    ))
-))]
+#[cfg(target_arch = "x86_64")]
 use x86_rt::Isa;
 
 #[cfg(test)]

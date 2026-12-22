@@ -2,10 +2,9 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 use core::arch::aarch64::{
     uint32x4_t, uint64x2_t, uint8x16_t, vandq_u8, vdupq_n_u64, vdupq_n_u8, veor3q_u64, veor3q_u8,
-    veorq_u32, veorq_u64, veorq_u8, vextq_u32, vget_low_u32, vld1_u32, vld1q_u32, vld1q_u64,
-    vld1q_u8, vld2q_u8, vmovl_high_u32, vmovl_u32, vqtbl1q_u8, vreinterpretq_u16_u8,
-    vreinterpretq_u32_u16, vreinterpretq_u32_u64, vreinterpretq_u32_u8, vreinterpretq_u64_u32,
-    vreinterpretq_u8_u32, vshrq_n_u8, vst1_u32, vst1q_u32, vst1q_u64, vzip1q_u16, vzip1q_u32,
+    veorq_u32, veorq_u64, veorq_u8, vextq_u32, vget_low_u32, vld1q_u32, vld1q_u64, vld1q_u8,
+    vld2q_u8, vmovl_high_u32, vmovl_u32, vqtbl1q_u8, vreinterpretq_u16_u8, vreinterpretq_u32_u16,
+    vreinterpretq_u32_u8, vreinterpretq_u8_u32, vshrq_n_u8, vst1q_u32, vst1q_u64, vzip1q_u16,
     vzip1q_u64, vzip1q_u8, vzip2q_u16, vzip2q_u8,
 };
 #[cfg(test)]
@@ -14,8 +13,8 @@ use core::mem::transmute;
 #[cfg(test)]
 use super::GROUP;
 use super::{
-    SkipAcc, BLOCK_WORDS, FIELD_WORDS, HIGH, LAST_AT, LOW_AT, MIXED, MIXED_PADDED, PACKS, RMFE,
-    SUMS_AT, VECTOR_LANES, VECTOR_OUTPUTS,
+    SkipAcc, BLOCK_WORDS, FIELD_WORDS, LAST_AT, LOW_AT, MIXED_PADDED, PACKS, RMFE, TOTAL_MIXED,
+    VECTOR_LANES, VECTOR_OUTPUTS,
 };
 
 /// Byte `k` of the embedding of each nibble of a pack: table `4 * k + n` is nibble `n`, low
@@ -152,74 +151,54 @@ pub fn embed(words: &[u64; BLOCK_WORDS]) -> [u32; PACKS] {
     }
 }
 
-/// [`extend_group`] on the four vectors of a group, the values staying in registers: a
-/// vector's low mixed points are two table lookups, and its lane sum is returned for the last
-/// one, which [`embed_extend`] stores with the other group's.
+/// Extend one 8-pack group (`v = [v0, v1]`) to its 16 whole-vector outputs and 3 lane sums.
 #[inline(always)]
-fn extend_vectors(v: [uint32x4_t; 4], out: &mut [u32; VECTOR_OUTPUTS]) -> uint32x4_t {
+fn extend_group_vectors(v: [uint32x4_t; 2], out: &mut [u32; VECTOR_OUTPUTS]) -> [u32; 3] {
     const FIRST: [u8; 16] = [0, 1, 2, 3, 8, 9, 10, 11, 0, 1, 2, 3, 4, 5, 6, 7];
     const SECOND: [u8; 16] = [4, 5, 6, 7, 12, 13, 14, 15, 8, 9, 10, 11, 12, 13, 14, 15];
-    // SAFETY: the target enables NEON; both lookup tables hold 16 bytes. Stores cover
-    // slots 0..SUMS_AT and SUMS_AT..VECTOR_OUTPUTS of the exclusive output array.
+    // SAFETY: the target enables NEON; lookup tables hold 16 bytes and `out` holds 16 u32s.
     unsafe {
         let out = out.as_mut_ptr();
         let (first, second) = (vld1q_u8(FIRST.as_ptr()), vld1q_u8(SECOND.as_ptr()));
-        let (w4, w5) = (veorq_u32(v[0], v[1]), veorq_u32(v[2], v[3]));
-        let w = [
-            v[0],
-            v[1],
-            v[2],
-            v[3],
-            w4,
-            w5,
-            veorq_u32(v[0], v[2]),
-            veorq_u32(v[1], v[3]),
-            veorq_u32(w4, w5),
-        ];
-        for (k, &w) in w[4..].iter().enumerate() {
-            vst1q_u32(out.add(4 * k), w);
-        }
-        let low: [uint32x4_t; 9] = std::array::from_fn(|k| {
+        let w2 = veorq_u32(v[0], v[1]);
+        vst1q_u32(out, w2);
+        let w = [v[0], v[1], w2];
+        let low: [uint32x4_t; 3] = std::array::from_fn(|k| {
             let b = vreinterpretq_u8_u32(w[k]);
             vreinterpretq_u32_u8(veorq_u8(vqtbl1q_u8(b, first), vqtbl1q_u8(b, second)))
         });
         for (k, &l) in low.iter().enumerate() {
             vst1q_u32(out.add(LOW_AT + VECTOR_LANES * k), l);
         }
-        // Lanes 0 and 1 of a vector's low mixed points add to its lane sum: two vectors at a time.
-        let pair = |a: uint32x4_t, b: uint32x4_t| {
-            let z = vzip1q_u32(a, b);
-            veorq_u32(z, vextq_u32::<2>(z, z))
+        // Lanes 0 and 1 of `low[k]` XOR to the 4-lane sum `(2, 2, k)`.
+        let s0 = {
+            let x = veorq_u32(low[0], vextq_u32::<1>(low[0], low[0]));
+            core::arch::aarch64::vgetq_lane_u32::<0>(x)
         };
-        for k in (0..HIGH.len() - 1).step_by(VECTOR_LANES) {
-            let (p, q) = (pair(low[k], low[k + 1]), pair(low[k + 2], low[k + 3]));
-            vst1q_u32(
-                out.add(SUMS_AT + k),
-                vreinterpretq_u32_u64(vzip1q_u64(
-                    vreinterpretq_u64_u32(p),
-                    vreinterpretq_u64_u32(q),
-                )),
-            );
-        }
-        low[HIGH.len() - 1]
+        let s1 = {
+            let x = veorq_u32(low[1], vextq_u32::<1>(low[1], low[1]));
+            core::arch::aarch64::vgetq_lane_u32::<0>(x)
+        };
+        [s0, s1, s0 ^ s1]
     }
 }
 
 #[inline(always)]
 fn extend_embedded_vecs(vecs: [[uint32x4_t; 4]; 2], out: &mut [u32; MIXED_PADDED]) {
-    // SAFETY: the target enables NEON; the final two-word store covers LAST_AT..LAST_AT + 2
-    // within MIXED_PADDED.
-    unsafe {
-        let last0 = extend_vectors(vecs[0], (&mut out[..VECTOR_OUTPUTS]).try_into().unwrap());
-        let last1 = extend_vectors(
-            vecs[1],
-            (&mut out[VECTOR_OUTPUTS..LAST_AT]).try_into().unwrap(),
+    let groups: [[uint32x4_t; 2]; 4] = [
+        [vecs[0][0], vecs[0][1]],
+        [vecs[0][2], vecs[0][3]],
+        [vecs[1][0], vecs[1][1]],
+        [vecs[1][2], vecs[1][3]],
+    ];
+    for (grp, g) in groups.into_iter().enumerate() {
+        let sums = extend_group_vectors(
+            g,
+            (&mut out[grp * VECTOR_OUTPUTS..(grp + 1) * VECTOR_OUTPUTS])
+                .try_into()
+                .unwrap(),
         );
-        let z = vzip1q_u32(last0, last1);
-        vst1_u32(
-            out.as_mut_ptr().add(LAST_AT),
-            vget_low_u32(veorq_u32(z, vextq_u32::<2>(z, z))),
-        );
+        out[LAST_AT + 3 * grp..LAST_AT + 3 * grp + 3].copy_from_slice(&sums);
     }
 }
 
@@ -251,9 +230,9 @@ pub fn embed_extend(words: &[u64; BLOCK_WORDS], out: &mut [u32; MIXED_PADDED]) {
 /// operand over on its own.
 #[target_feature(enable = "aes")]
 #[inline]
-pub(crate) unsafe fn mul_lo(a: uint64x2_t, b: uint64x2_t) -> uint64x2_t {
+pub(crate) fn mul_lo(a: uint64x2_t, b: uint64x2_t) -> uint64x2_t {
     let out;
-    // SAFETY: Caller guarantees AES/PMULL is enabled; the assembly uses only its value
+    // SAFETY: this function enables AES/PMULL; the assembly uses only its value
     // operands and declared vector output, with no memory or stack access.
     unsafe {
         core::arch::asm!(
@@ -267,9 +246,9 @@ pub(crate) unsafe fn mul_lo(a: uint64x2_t, b: uint64x2_t) -> uint64x2_t {
 
 #[target_feature(enable = "aes")]
 #[inline]
-pub(crate) unsafe fn mul_hi(a: uint64x2_t, b: uint64x2_t) -> uint64x2_t {
+pub(crate) fn mul_hi(a: uint64x2_t, b: uint64x2_t) -> uint64x2_t {
     let out;
-    // SAFETY: Caller guarantees AES/PMULL is enabled; the assembly uses only its value
+    // SAFETY: this function enables AES/PMULL; the assembly uses only its value
     // operands and declared vector output, with no memory or stack access.
     unsafe {
         core::arch::asm!(
@@ -392,7 +371,7 @@ unsafe fn skip_pair_sha3(
     }
 }
 
-/// Four slots per iteration (two pairs) using baseline NEON/PMULL, plus the trailing pair.
+/// Four slots per iteration (two pairs) using baseline NEON/PMULL (`pmull + eor` fusion).
 #[target_feature(enable = "aes")]
 #[inline]
 pub(super) unsafe fn skip_row_neon(
@@ -400,27 +379,23 @@ pub(super) unsafe fn skip_row_neon(
     e: &[[u32; MIXED_PADDED]; 5],
     weights: [&[u64; FIELD_WORDS]; 5],
 ) {
-    const MAIN: usize = (2 * MIXED) & !3;
-    const _: () = assert!(MAIN + 2 == 2 * MIXED && 2 * MIXED <= MIXED_PADDED);
-    // SAFETY: Caller verified AES/PMULL; `p` advances by four through `MAIN` (128), and the
-    // final pair reads `MAIN..MAIN + 2` (128..130), all strictly within `MIXED_PADDED` (136).
+    const _: () = assert!(TOTAL_MIXED.is_multiple_of(4) && TOTAL_MIXED <= MIXED_PADDED);
+    // SAFETY: Caller verified AES/PMULL; `p` advances by four through `TOTAL_MIXED` (76),
+    // strictly within `MIXED_PADDED` (80).
     unsafe {
         let w: [[uint64x2_t; FIELD_WORDS]; 5] =
             std::array::from_fn(|x| std::array::from_fn(|k| vdupq_n_u64(weights[x][k])));
-        for p in (0..MAIN).step_by(4) {
+        for p in (0..TOTAL_MIXED).step_by(4) {
             let v: [uint32x4_t; 5] = std::array::from_fn(|x| vld1q_u32(e[x].as_ptr().add(p)));
             let z_lo: [uint64x2_t; 5] = std::array::from_fn(|x| vmovl_u32(vget_low_u32(v[x])));
             skip_pair_neon(acc, p, z_lo, &w);
             let z_hi: [uint64x2_t; 5] = std::array::from_fn(|x| vmovl_high_u32(v[x]));
             skip_pair_neon(acc, p + 2, z_hi, &w);
         }
-        let z_rem: [uint64x2_t; 5] =
-            std::array::from_fn(|x| vmovl_u32(vld1_u32(e[x].as_ptr().add(MAIN))));
-        skip_pair_neon(acc, MAIN, z_rem, &w);
     }
 }
 
-/// Four slots per iteration (two pairs) using ARMv8.2-SHA3 `EOR3` + PMULL, plus the trailing pair.
+/// Four slots per iteration (two pairs) using ARMv8.2-SHA3 `EOR3` + PMULL.
 #[target_feature(enable = "aes,sha3")]
 #[inline]
 pub(super) unsafe fn skip_row_sha3(
@@ -428,27 +403,22 @@ pub(super) unsafe fn skip_row_sha3(
     e: &[[u32; MIXED_PADDED]; 5],
     weights: [&[u64; FIELD_WORDS]; 5],
 ) {
-    const MAIN: usize = (2 * MIXED) & !3;
-    const _: () = assert!(MAIN + 2 == 2 * MIXED && 2 * MIXED <= MIXED_PADDED);
-    // SAFETY: Caller verified AES/PMULL + SHA3; `p` advances by four through `MAIN` (128),
-    // and the final pair reads `MAIN..MAIN + 2` (128..130), within `MIXED_PADDED` (136).
+    const _: () = assert!(TOTAL_MIXED.is_multiple_of(4) && TOTAL_MIXED <= MIXED_PADDED);
+    // SAFETY: Caller verified AES/PMULL + SHA3; `p` advances by four through `TOTAL_MIXED` (76).
     unsafe {
         let w: [[uint64x2_t; FIELD_WORDS]; 5] =
             std::array::from_fn(|x| std::array::from_fn(|k| vdupq_n_u64(weights[x][k])));
-        for p in (0..MAIN).step_by(4) {
+        for p in (0..TOTAL_MIXED).step_by(4) {
             let v: [uint32x4_t; 5] = std::array::from_fn(|x| vld1q_u32(e[x].as_ptr().add(p)));
             let z_lo: [uint64x2_t; 5] = std::array::from_fn(|x| vmovl_u32(vget_low_u32(v[x])));
             skip_pair_sha3(acc, p, z_lo, &w);
             let z_hi: [uint64x2_t; 5] = std::array::from_fn(|x| vmovl_high_u32(v[x]));
             skip_pair_sha3(acc, p + 2, z_hi, &w);
         }
-        let z_rem: [uint64x2_t; 5] =
-            std::array::from_fn(|x| vmovl_u32(vld1_u32(e[x].as_ptr().add(MAIN))));
-        skip_pair_sha3(acc, MAIN, z_rem, &w);
     }
 }
 
-/// Dispatch `skip_row` to SHA3+PMULL when supported at runtime, else baseline NEON+PMULL.
+/// Dispatch `skip_row` to SHA3+PMULL (`EOR3`) when supported at runtime, else baseline NEON+PMULL.
 ///
 /// # Safety
 /// Caller must ensure AES/PMULL is supported on the target CPU.
@@ -475,7 +445,7 @@ pub(super) unsafe fn fold_group_neon(
     e: &[u32; GROUP],
     weights: &[[u64; GROUP]; FIELD_WORDS],
 ) -> [u128; FIELD_WORDS] {
-    // SAFETY: Caller verified AES/PMULL; `GROUP` (16) is a multiple of four, so all loads
+    // SAFETY: Caller verified AES/PMULL; `GROUP` (8) is a multiple of four, so all loads
     // stay within `e` and `weights`, and `uint64x2_t` and `u128` have identical layout.
     unsafe {
         let mut acc0 = vdupq_n_u64(0);
@@ -508,7 +478,7 @@ pub(super) unsafe fn fold_group_sha3(
     e: &[u32; GROUP],
     weights: &[[u64; GROUP]; FIELD_WORDS],
 ) -> [u128; FIELD_WORDS] {
-    // SAFETY: Caller verified AES/PMULL + SHA3; `GROUP` (16) is a multiple of four, so all
+    // SAFETY: Caller verified AES/PMULL + SHA3; `GROUP` (8) is a multiple of four, so all
     // loads stay within `e` and `weights`, and `uint64x2_t` and `u128` have identical layout.
     unsafe {
         let mut acc0 = vdupq_n_u64(0);

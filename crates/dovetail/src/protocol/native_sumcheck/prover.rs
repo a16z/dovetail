@@ -9,7 +9,7 @@ mod test_support;
 pub(super) use dovetail_prover::native::test_support::{
     fold_block_wide, pack_keys, send_ext6, send_words, y_cell_residue, BIND_TASK_RECORDS,
 };
-#[cfg(all(test, target_arch = "x86_64", not(target_feature = "avx2")))]
+#[cfg(all(test, target_arch = "x86_64"))]
 pub(super) use dovetail_prover::native::test_support::{init_backward_diffs, step_backward_diffs};
 pub(super) use test_support::run_native_rounds;
 

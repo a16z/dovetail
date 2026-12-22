@@ -145,21 +145,27 @@ fn canonicalize_group_accs(
     num_slices: usize,
     groups: usize,
 ) -> Vec<Vec<[E; SLICE_RECORD_BITS]>> {
-    (0..num_slices)
-        .map(|pos| {
-            (0..groups)
-                .map(|g| {
-                    let slot = pos * groups + g;
-                    std::array::from_fn(|i| {
-                        E::new(
-                            canonicalize(group_acc[slot][i][0]),
-                            canonicalize(group_acc[slot][i][1]),
-                        )
-                    })
+    let map_slice = |pos: usize| {
+        (0..groups)
+            .map(|g| {
+                let slot = pos * groups + g;
+                std::array::from_fn(|i| {
+                    E::new(
+                        canonicalize(group_acc[slot][i][0]),
+                        canonicalize(group_acc[slot][i][1]),
+                    )
                 })
-                .collect()
-        })
-        .collect()
+            })
+            .collect()
+    };
+    #[cfg(feature = "parallel")]
+    {
+        (0..num_slices).into_par_iter().map(map_slice).collect()
+    }
+    #[cfg(not(feature = "parallel"))]
+    {
+        (0..num_slices).map(map_slice).collect()
+    }
 }
 
 pub(super) unsafe fn contract_slices_groups(
@@ -378,13 +384,21 @@ unsafe fn contract_tile(masks: &[Masks], tables: &[Lut256], dst: &mut SliceAcc) 
             for (column, lanes) in block.as_chunks_mut::<8>().0.iter_mut().enumerate() {
                 let mut a = [zero; 8];
                 let mut b = [zero; 8];
+                let mut any_nonzero = false;
                 for (mask, table) in masks.iter().zip(tables) {
-                    let bytes = &mask[word][column * 8..][..8];
+                    let bytes: &[u8; 8] = mask[word][column * 8..][..8].try_into().unwrap();
+                    if u64::from_ne_bytes(*bytes) == 0 {
+                        continue;
+                    }
+                    any_nonzero = true;
                     for i in 0..8 {
                         let pair = vld1q_u32(table[usize::from(bytes[i])].as_ptr().cast());
                         a[i] = vaddw_u32(a[i], vget_low_u32(pair));
                         b[i] = vaddw_high_u32(b[i], pair);
                     }
+                }
+                if !any_nonzero {
+                    continue;
                 }
                 for i in 0..8 {
                     let low = vuzp1q_u64(a[i], b[i]);
@@ -432,6 +446,14 @@ unsafe fn transpose_octet(
         let chunk = chunk.as_chunks::<SLICE_RECORD_WORDS>().0;
         for (w, mask) in groups[idx].iter_mut().enumerate() {
             let r = std::array::from_fn(|i| chunk[i][w]);
+            let any = r[0] | r[1] | r[2] | r[3] | r[4] | r[5] | r[6] | r[7];
+            if any == 0 {
+                for i in 0..8 {
+                    columns[lo + i][w][hi] = 0;
+                }
+                *mask = [0_u8; 64];
+                continue;
+            }
             for (i, &x) in r.iter().enumerate() {
                 columns[lo + i][w][hi] = x;
             }
@@ -441,6 +463,10 @@ unsafe fn transpose_octet(
     }
     for (lo, column) in columns.iter().enumerate() {
         for (mask, r) in bridge[lo * stride + oct].iter_mut().zip(column) {
+            if (r[0] | r[1] | r[2] | r[3] | r[4] | r[5] | r[6] | r[7]) == 0 {
+                *mask = [0_u8; 64];
+                continue;
+            }
             // SAFETY: the dispatcher checked NEON and r holds eight words.
             *mask = unsafe { transpose_8x64(r) };
         }

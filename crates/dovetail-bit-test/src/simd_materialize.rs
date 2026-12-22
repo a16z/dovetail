@@ -1,10 +1,12 @@
 //! Vectorized bit transposition and canonical/lazy field addition for the
-//! honest-bit startup (GFNI + AVX-512 on `x86_64`, NEON on aarch64). Coordinates
-//! are copied through the public field API; this module does not depend on the
-//! representation of `F` or `E`.
+//! honest-bit startup (GFNI + AVX-512 or AVX2 on `x86_64`, NEON on aarch64).
+//! Coordinates are copied through the public field API; this module does not
+//! depend on the representation of `F` or `E`.
 
 #![allow(dead_code)]
 
+#[cfg(target_arch = "x86_64")]
+use crate::x86_level::{gfni_kernels_support, Dispatch, X86Level};
 use crate::{field::E, packed_bits::PackedBits};
 #[cfg(all(
     any(
@@ -30,10 +32,17 @@ pub fn materialize(bits: &PackedBits, weights: &[E], tail: usize) -> Option<Vec<
         return None;
     }
     #[cfg(target_arch = "x86_64")]
-    if available() {
-        // SAFETY: all target features are checked by `available`; the shape
-        // checks above make every source row a complete sequence of words.
-        return Some(unsafe { x86::materialize(bits, weights, tail) });
+    match X86_DISPATCH.level() {
+        X86Level::Avx512 => {
+            // SAFETY: all target features are checked by `X86_DISPATCH.level()`; shape checks above.
+            return Some(unsafe { x86::materialize(bits, weights, tail) });
+        }
+        X86Level::Avx2 => {
+            let zero = vec![false; weights.len()];
+            // SAFETY: AVX2 checked by `X86_DISPATCH.level()`; shape checks above.
+            return Some(unsafe { x86_avx2::materialize_parallel(bits, weights, &zero, tail) });
+        }
+        X86Level::Portable => {}
     }
     #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
     if available() {
@@ -61,10 +70,16 @@ pub fn materialize_parallel(bits: &PackedBits, weights: &[E], zero: &[bool]) -> 
         return None;
     }
     #[cfg(target_arch = "x86_64")]
-    if available() && std::arch::is_x86_feature_detected!("avx512vl") {
-        // SAFETY: all target features are checked above; shape and
-        // length invariants above guarantee every index stays in bounds.
-        return Some(unsafe { x86::materialize_parallel(bits, weights, zero, tail) });
+    match X86_DISPATCH.level() {
+        X86Level::Avx512 => {
+            // SAFETY: all target features are checked by `X86_DISPATCH.level()`; shape checks above.
+            return Some(unsafe { x86::materialize_parallel(bits, weights, zero, tail) });
+        }
+        X86Level::Avx2 => {
+            // SAFETY: AVX2 checked by `X86_DISPATCH.level()`; shape checks above.
+            return Some(unsafe { x86_avx2::materialize_parallel(bits, weights, zero, tail) });
+        }
+        X86Level::Portable => {}
     }
     #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
     if available() {
@@ -76,12 +91,14 @@ pub fn materialize_parallel(bits: &PackedBits, weights: &[E], zero: &[bool]) -> 
 }
 
 #[cfg(target_arch = "x86_64")]
+pub(crate) static X86_DISPATCH: Dispatch =
+    Dispatch::new("DOVETAIL_BIT_TEST_MATERIALIZE", gfni_kernels_support);
+
+/// Whether this process runs vector kernels for the supported shapes.
+#[cfg(target_arch = "x86_64")]
 #[must_use]
 pub fn available() -> bool {
-    std::arch::is_x86_feature_detected!("avx512f")
-        && std::arch::is_x86_feature_detected!("avx512bw")
-        && std::arch::is_x86_feature_detected!("avx512vbmi")
-        && std::arch::is_x86_feature_detected!("gfni")
+    X86_DISPATCH.level() != X86Level::Portable
 }
 
 #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
@@ -391,6 +408,146 @@ mod x86 {
         // checking AVX-512F/BW/VBMI and GFNI. The eight words, permutation
         // indices and private output each span one unaligned 64-byte vector.
         unsafe { transpose(rows) }
+    }
+}
+
+#[cfg(target_arch = "x86_64")]
+#[allow(unsafe_code)]
+mod x86_avx2 {
+    #[allow(clippy::wildcard_imports)]
+    use super::*;
+    use crate::field::{F, MODULUS};
+    use crate::simd_contract::avx2::{add_mod_lazy_avx2, transpose_8x64_avx2, EPSILON, SIGN_BIT};
+    use jolt_field::{Ring as _, Zero};
+    use std::arch::x86_64::{
+        _mm256_castsi128_si256, _mm256_inserti128_si256, _mm256_loadu_si256, _mm256_set1_epi64x,
+        _mm256_storeu_si256, _mm_loadu_si128,
+    };
+
+    #[inline]
+    fn canonicalize(v: u64) -> F {
+        F::from_u64(if v >= MODULUS { v - MODULUS } else { v })
+    }
+
+    #[target_feature(enable = "avx2")]
+    #[allow(clippy::cast_possible_wrap)]
+    unsafe fn materialize_tile(
+        words_slice: &[u64],
+        live: usize,
+        block_words: usize,
+        zero: &[bool],
+        active: &[(usize, usize, Vec<[u64; 2]>)],
+        first_word: usize,
+        tile: &mut [std::mem::MaybeUninit<E>],
+    ) {
+        const TILE: usize = 1024;
+        let mut acc = [[0_u64; 2]; TILE];
+        let eps = _mm256_set1_epi64x(EPSILON as i64);
+        let sign = _mm256_set1_epi64x(SIGN_BIT);
+        let tile_words = tile.len() / 64;
+        for &(chunk, row_count, ref table) in active {
+            let lut_ptr = table.as_ptr();
+            for local_word in 0..tile_words {
+                let mut rows = [0u64; 8];
+                let mut any = 0u64;
+                for (row, slot) in rows.iter_mut().enumerate().take(row_count) {
+                    if !zero[8 * chunk + row] {
+                        let idx = (8 * chunk + row) * block_words + first_word + local_word;
+                        if idx < live {
+                            let w = words_slice[idx];
+                            *slot = w;
+                            any |= w;
+                        }
+                    }
+                }
+                if any == 0 {
+                    continue;
+                }
+                // SAFETY: caller verified AVX2.
+                let masks = unsafe { transpose_8x64_avx2(&rows) };
+                let dst_base = acc.as_mut_ptr().add(64 * local_word);
+                for pair in 0..32_usize {
+                    let off = 2 * pair;
+                    // SAFETY: each mask byte is `< 2^row_count == table.len()`, and
+                    // `dst_base + off..off+2` lies within `acc[0..TILE]`.
+                    unsafe {
+                        let m0 = usize::from(*masks.get_unchecked(off));
+                        let m1 = usize::from(*masks.get_unchecked(off + 1));
+                        if (m0 | m1) == 0 {
+                            continue;
+                        }
+                        let v0 = _mm_loadu_si128(lut_ptr.add(m0).cast());
+                        let v1 = _mm_loadu_si128(lut_ptr.add(m1).cast());
+                        let b = _mm256_inserti128_si256::<1>(_mm256_castsi128_si256(v0), v1);
+                        let a = _mm256_loadu_si256(dst_base.add(off).cast());
+                        _mm256_storeu_si256(
+                            dst_base.add(off).cast(),
+                            add_mod_lazy_avx2(a, b, eps, sign),
+                        );
+                    }
+                }
+            }
+        }
+        for (i, slot) in tile.iter_mut().enumerate() {
+            slot.write(E::new(canonicalize(acc[i][0]), canonicalize(acc[i][1])));
+        }
+    }
+
+    pub(super) unsafe fn materialize_parallel(
+        bits: &PackedBits,
+        weights: &[E],
+        zero: &[bool],
+        tail: usize,
+    ) -> Vec<E> {
+        const TILE: usize = 1024;
+        let active: Vec<(usize, usize, Vec<[u64; 2]>)> = weights
+            .chunks(8)
+            .enumerate()
+            .filter(|(chunk, ws)| (0..ws.len()).any(|j| !zero[8 * chunk + j]))
+            .map(|(chunk, ws)| {
+                let mut sums = vec![E::zero(); 1 << ws.len()];
+                for mask in 1..sums.len() {
+                    sums[mask] = sums[mask & (mask - 1)] + ws[mask.trailing_zeros() as usize];
+                }
+                let packed: Vec<[u64; 2]> = sums
+                    .iter()
+                    .map(|x| [x.c0().to_canonical_u64(), x.c1().to_canonical_u64()])
+                    .collect();
+                (chunk, ws.len(), packed)
+            })
+            .collect();
+        if active.is_empty() {
+            return vec![E::zero(); tail];
+        }
+        let mut output: Vec<E> = Vec::with_capacity(tail);
+        let spare = &mut output.spare_capacity_mut()[..tail];
+        let block_words = tail / 64;
+        let words_slice = bits.words();
+        let live = bits.live_words();
+        let run_tile = |(tile_index, tile): (usize, &mut [std::mem::MaybeUninit<E>])| {
+            let first_word = tile_index * (TILE / 64);
+            // SAFETY: caller verified AVX2 availability.
+            unsafe {
+                materialize_tile(
+                    words_slice,
+                    live,
+                    block_words,
+                    zero,
+                    &active,
+                    first_word,
+                    tile,
+                );
+            }
+        };
+        #[cfg(feature = "parallel")]
+        spare.par_chunks_mut(TILE).enumerate().for_each(run_tile);
+        #[cfg(not(feature = "parallel"))]
+        spare.chunks_mut(TILE).enumerate().for_each(run_tile);
+        // SAFETY: `materialize_tile` writes every element of every tile, covering `0..tail`.
+        unsafe {
+            output.set_len(tail);
+        }
+        output
     }
 }
 

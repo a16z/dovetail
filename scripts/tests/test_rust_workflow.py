@@ -30,6 +30,7 @@ CHECKS = (
     "test-mldsa-lane",
     "keccak-simd",
     "aarch64",
+    "macos",
 )
 
 
@@ -713,7 +714,7 @@ class RustWorkflowTests(unittest.TestCase):
         units, suites = emulated.split("      - name: Test ML-DSA verification,", 1)
         command = "cargo test --release --locked -p dovetail-mldsa --all-features"
         self.assertIn("if: matrix.lane == 'baseline'\n"
-                      f"        run: {command} --lib\n", units)
+                      f"        run: DOVETAIL_REQUIRE_X86_LEVELS=1 {command} --lib\n", units)
         suites = suites.split("      - name: Test Keccak and ML-DSA binding", 1)[0]
         self.assertEqual(suites.count("if: matrix.lane == 'baseline-mldsa'"), 2)
         self.assertEqual(suites.count('CARGO_PROFILE_RELEASE_LTO: "off"'), 2)
@@ -721,6 +722,46 @@ class RustWorkflowTests(unittest.TestCase):
                          [f"{command} --test '*'", f"{command} --doc"])
         self.assertIn("cargo build --release --locked -p dovetail-mldsa-arith --all-features --examples", suites)
         self.assertIn("cargo test --release --locked -p dovetail-mldsa-arith --all-features --doc", suites)
+
+    def test_runtime_selected_kernels_require_every_level(self):
+        x86 = job("keccak-simd-tests")
+        self.assertIn("lane: kernels, backend: auto", x86)
+        after_runner = x86.split("CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER=", 1)[1]
+        step = after_runner.split("      - name: Test runtime-selected x86 kernels", 1)[1].split("\n      - ", 1)[0]
+        self.assertIn("if: matrix.lane == 'kernels'", step)
+        # Fixed target features would compile the runtime dispatchers out.
+        self.assertNotIn("RUSTFLAGS", step)
+        shell = run_body(step)
+        self.assertLess(shell.index("export DOVETAIL_REQUIRE_X86_LEVELS=1"), shell.index("cargo test"))
+        for package in ("bit-test", "proof-prover", "keccak-gkr"):
+            self.assertIn(f"-p dovetail-{package} ", shell)
+
+    def test_macos_requires_sme2_only_where_the_runner_has_it(self):
+        macos = job("macos")
+        self.assertIn("runs-on: macos-latest", macos)
+        packages = "-p dovetail-bit-test -p dovetail-keccak-gkr -p dovetail-proof-prover"
+        self.assertIn(f"cargo clippy --locked {packages} --all-targets --all-features -- -D warnings", macos)
+        step = macos.split("      - name: Require an arm64 runner and report SME2\n", 1)[1]
+        shell = run_body(step.split("\n      - ", 1)[0])
+        fakes = """
+        uname() { echo "$ARCH"; }
+        sysctl() {
+          case "$2" in
+            hw.optional.arm.FEAT_SME2) if [ -z "$SME2" ]; then return 1; fi; echo "$SME2" ;;
+            *) echo cpu ;;
+          esac
+        }
+        """
+        for arch, sme2, status, required in [
+            ("arm64", "1", 0, True), ("arm64", "0", 0, False), ("arm64", "", 0, False), ("x86_64", "1", 1, False),
+        ]:
+            with self.subTest(arch=arch, sme2=sme2), tempfile.TemporaryDirectory() as directory:
+                github_env = Path(directory) / "env"
+                github_env.touch()
+                env = dict(os.environ, ARCH=arch, SME2=sme2, GITHUB_ENV=str(github_env))
+                result = subprocess.run(["bash", "-c", fakes + shell], env=env, capture_output=True, text=True)
+                self.assertEqual(result.returncode, status, result.stderr)
+                self.assertEqual("DOVETAIL_REQUIRE_SME2=1" in github_env.read_text(), required)
 
     def test_dispatch_filters_require_each_relocated_suite(self):
         root = REPO / "crates/dovetail-tables/tests"

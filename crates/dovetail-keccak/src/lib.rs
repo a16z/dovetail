@@ -863,6 +863,9 @@ mod keccak_x2_sha3_aarch64;
 #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
 pub use keccak_x2_sha3_aarch64::{InterleavedStatePair, Sha3Token, StatePair};
 
+#[cfg(feature = "test-hooks")]
+mod pinned;
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum SelectedBackend {
     #[cfg(target_arch = "x86_64")]
@@ -877,31 +880,12 @@ enum SelectedBackend {
     Platform,
 }
 
-#[cfg(feature = "test-hooks")]
-fn backend_override(name: &str, strict: bool) -> Option<SelectedBackend> {
-    match name {
-        "platform" => Some(SelectedBackend::Platform),
-        #[cfg(target_arch = "aarch64")]
-        "hybrid" if aarch64::supported() => Some(SelectedBackend::Hybrid),
-        #[cfg(target_arch = "x86_64")]
-        "avx512" if std::is_x86_feature_detected!("avx512f") => Some(SelectedBackend::Avx512),
-        #[cfg(target_arch = "x86_64")]
-        "avx2" if std::is_x86_feature_detected!("avx2") => Some(SelectedBackend::Avx2),
-        _ if strict && name != "auto" => {
-            panic!("DOVETAIL_KECCAK_BACKEND={name}: unknown or unsupported backend")
-        }
-        _ => None,
-    }
-}
-
 #[inline]
 fn selected_backend() -> SelectedBackend {
     static SELECTED: OnceLock<SelectedBackend> = OnceLock::new();
     *SELECTED.get_or_init(|| {
         #[cfg(feature = "test-hooks")]
-        if let Some(backend) = std::env::var_os("DOVETAIL_KECCAK_BACKEND")
-            .and_then(|name| backend_override(&name.to_string_lossy(), cfg!(test)))
-        {
+        if let Some(backend) = pinned::backend() {
             return backend;
         }
         #[cfg(target_arch = "x86_64")]

@@ -492,6 +492,12 @@ fn batched_sampler_preserves_rejections_refills_and_full_outputs() {
     assert_eq!(filled, 256);
 }
 
+/// The bytes of the rate block that a sponge state holds.
+#[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+fn rate_block(state: &[u64; 25]) -> [u8; SHAKE128_RATE_BYTES] {
+    core::array::from_fn(|i| state[i / 8].to_le_bytes()[i % 8])
+}
+
 /// One rate block as the sponge state holds it.
 fn rate_words(block: &[u8; SHAKE128_RATE_BYTES]) -> [u64; RATE_WORDS] {
     std::array::from_fn(|word| {
@@ -499,20 +505,25 @@ fn rate_words(block: &[u8; SHAKE128_RATE_BYTES]) -> [u64; RATE_WORDS] {
     })
 }
 
-/// The parse of the state words against the walk over the bytes: the
-/// same coefficients and the same count, from an empty polynomial, from
-/// one that a block completes at every place, and from a full one.
+/// Every form of the parse of the state words against the walk over the
+/// bytes: the same coefficients, the same count and nothing written past
+/// them, from an empty polynomial, from one that a block completes at every
+/// place, and from a full one.
 #[test]
 fn the_parse_of_state_words_matches_the_walk_over_the_bytes_of_a_block() {
+    let forms = simd::forms();
     let check = |block: &[u8; SHAKE128_RATE_BYTES]| {
         for start in (0..=256).filter(|start| *start < 2 || *start >= 199) {
             let mut expected = Poly { c: [-1; 256] };
-            let mut poly = Poly { c: [-1; 256] };
-            let (mut expected_filled, mut filled) = (start, start);
+            let mut expected_filled = start;
             append_ntt_block(&mut expected, &mut expected_filled, block);
-            append_ntt_words(&mut poly.c, &mut filled, &rate_words(block));
-            assert_eq!(filled, expected_filled);
-            assert_eq!(poly.c, expected.c);
+            for (name, write) in &forms {
+                let mut poly = Poly { c: [-1; 256] };
+                let mut filled = start;
+                append_ntt_words_with(write, &mut poly.c, &mut filled, &rate_words(block));
+                assert_eq!(filled, expected_filled, "{name} count from {start}");
+                assert_eq!(poly.c, expected.c, "{name} coefficients from {start}");
+            }
         }
     };
     let set = |block: &mut [u8; SHAKE128_RATE_BYTES], place: usize, value: u32| {
@@ -544,6 +555,19 @@ fn the_parse_of_state_words_matches_the_walk_over_the_bytes_of_a_block() {
             // The place alone among rejected candidates.
             let mut block = [0xff; SHAKE128_RATE_BYTES];
             set(&mut block, place, value);
+            check(&block);
+        }
+    }
+    // Every pattern of accepted and rejected candidates in each group of
+    // eight that a vector holds, with the ends of the rule as the values.
+    for group in 0..BLOCK_CANDIDATES / 8 {
+        for pattern in 0..256_u32 {
+            let mut block = [0; SHAKE128_RATE_BYTES];
+            for place in 0..BLOCK_CANDIDATES {
+                let accepted = place / 8 != group || (pattern >> (place % 8)) & 1 == 1;
+                let value = if accepted { q - 1 - place as u32 } else { q };
+                set(&mut block, place, value);
+            }
             check(&block);
         }
     }
@@ -621,5 +645,93 @@ fn expand_mask_range_and_kappa_separation() {
         assert_ne!(y0.v[0], y1.v[0]);
         // FIPS kappa convention: successive attempts don't overlap
         assert_ne!(y0.v[p.l - 1], y1.v[0]);
+    }
+}
+
+#[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+#[test]
+fn sha3_inreg_expand_matches_scalar_including_independent_refill() {
+    struct PermuteOne<'a>(&'a mut [u64; 25]);
+    impl dovetail_keccak::BackendClosure for PermuteOne<'_> {
+        fn call_once<B: dovetail_keccak::Backend>(self) {
+            let mut par = dovetail_keccak::ParState1600::<B>::default();
+            par[0] = *self.0;
+            B::get_par_f1600()(&mut par);
+            *self.0 = par[0];
+        }
+    }
+    let Some(token) = crate::public::tests::require_or_skip_sha3(
+        "sha3_inreg_expand_matches_scalar_including_independent_refill",
+    ) else {
+        return;
+    };
+    for set in ParameterSet::ALL {
+        let params = set.params();
+        let cells = params.k * params.l;
+        let seeds: Vec<[u8; 32]> = (0..4_u8)
+            .map(|s| core::array::from_fn(|i| s.wrapping_mul(37).wrapping_add(i as u8)))
+            .collect();
+        let mut polys = vec![[0_i32; RING_DEGREE]; seeds.len() * cells];
+        let verdicts = {
+            let mut refs: Vec<&mut Coefficients> = polys.iter_mut().collect();
+            expand_matrices_with_usage_sha3_inreg(token, params, &seeds, &mut refs)
+        };
+        assert_eq!(verdicts.len(), seeds.len());
+        for (seed_idx, (seed, verdict)) in seeds.iter().zip(verdicts).enumerate() {
+            let (expected_mat, expected_blocks) = scalar_expansion(params, seed);
+            let expected_usage = MatrixUsage::new(expected_blocks.iter().copied());
+            assert_eq!(verdict, expected_usage, "usage mismatch seed={seed_idx}");
+            for cell in 0..cells {
+                let row = cell / params.l;
+                let col = cell % params.l;
+                assert_eq!(
+                    polys[seed_idx * cells + cell],
+                    expected_mat.rows[row].v[col].c,
+                    "poly mismatch set={set:?} seed={seed_idx} cell={cell}"
+                );
+            }
+        }
+    }
+
+    // Exercise the >5-block refill loop directly for lane 0 only, lane 1 only,
+    // and both lanes simultaneously (including a multi-block refill on lane 0).
+    for (filled_init, expect_blocks) in [
+        ([250, RING_DEGREE], [6, 5]),
+        ([RING_DEGREE, 251], [5, 6]),
+        ([190, 252], [7, 6]),
+    ] {
+        let mut s0 = [0_u64; 25];
+        let mut s1 = [0_u64; 25];
+        for i in 0..25 {
+            s0[i] = 0x1111_2222_3333_4444_u64.wrapping_mul((i + 1) as u64);
+            s1[i] = 0x5555_6666_7777_8888_u64.wrapping_mul((i + 3) as u64);
+        }
+        let mut ov = dovetail_keccak::InterleavedStatePair([0_u64; 50]);
+        for i in 0..25 {
+            ov.0[2 * i] = s0[i];
+            ov.0[2 * i + 1] = s1[i];
+        }
+        let mut p0 = [7_i32; RING_DEGREE];
+        let mut p1 = [9_i32; RING_DEGREE];
+        let mut want = [Poly { c: p0 }, Poly { c: p1 }];
+
+        let got_blocks =
+            finish_sha3_inreg_pair_refill(token, &mut ov, filled_init, &mut [&mut p0, &mut p1]);
+        assert_eq!(got_blocks, expect_blocks);
+
+        // The reference runs each lane alone: the generic backend permutes it
+        // and the walk over the bytes of the block parses it.
+        let mut filled = filled_init;
+        for ((state, poly), filled) in [&mut s0, &mut s1]
+            .into_iter()
+            .zip(&mut want)
+            .zip(&mut filled)
+        {
+            while *filled < RING_DEGREE {
+                dovetail_keccak::with_backend(PermuteOne(state));
+                append_ntt_block(poly, filled, &rate_block(state));
+            }
+        }
+        assert_eq!([p0, p1], want.map(|poly| poly.c));
     }
 }

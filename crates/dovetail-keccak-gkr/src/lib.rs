@@ -50,9 +50,6 @@ mod open;
 #[cfg(feature = "prover")]
 #[allow(unsafe_code)] // Pointer wrapper requires bounded, disjoint writes.
 mod parallel;
-#[cfg(feature = "prover")]
-#[allow(clippy::inline_always)]
-mod power;
 mod primitives;
 #[cfg(feature = "prover")]
 mod protocol;
@@ -69,6 +66,8 @@ mod verify;
 #[allow(unsafe_code)] // SIMD transposes.
 #[allow(clippy::inline_always)]
 mod witness;
+#[cfg(all(feature = "prover", target_arch = "x86_64"))]
+mod x86_level;
 
 pub use error::{ProveError, ShapeError, VerifierError};
 #[cfg(feature = "prover")]
@@ -82,37 +81,6 @@ pub use verify::test_instance_weights;
 #[cfg(feature = "prover")]
 pub use witness::transpose64;
 
-// Either dispatcher needs runtime selection unless both wide kernels are enabled.
-#[cfg(all(
-    feature = "prover",
-    target_arch = "x86_64",
-    not(all(
-        target_feature = "avx512f",
-        target_feature = "avx512bw",
-        target_feature = "avx512vbmi",
-        target_feature = "vpclmulqdq",
-        target_feature = "gfni"
-    ))
-))]
-fn kernel_level<L>(
-    variable: &str,
-    forced: Option<&str>,
-    strict: bool,
-    select: impl Fn(Option<&str>) -> Result<L, String>,
-    portable: L,
-) -> L {
-    // Tests supply names directly without changing the process environment.
-    let value = forced
-        .map(std::ffi::OsString::from)
-        .or_else(|| std::env::var_os(variable));
-    let name = value.as_deref().map(std::ffi::OsStr::to_string_lossy);
-    match select(name.as_deref()) {
-        Ok(level) => level,
-        Err(error) if strict => panic!("{error}"),
-        Err(_) => select(None).unwrap_or(portable),
-    }
-}
-
 #[cfg(all(test, feature = "prover"))]
 mod tests;
 
@@ -120,16 +88,16 @@ mod tests;
 mod field_vectors;
 
 /// Checked x86 population counts used by the parity bridge.
-#[cfg(all(
-    feature = "lift-counts",
-    target_arch = "x86_64",
-    not(any(target_feature = "popcnt", target_feature = "avx512vpopcntdq")),
-    not(all(
-        target_feature = "avx512f",
-        target_feature = "avx512bw",
-        target_feature = "vpclmulqdq",
-        target_feature = "gfni"
-    ))
-))]
+#[cfg(all(feature = "lift-counts", target_arch = "x86_64"))]
 #[allow(unsafe_code)]
 pub mod x86_counts;
+
+/// Checked macOS Apple Silicon SME2 population counts used by the parity bridge.
+#[cfg(all(
+    feature = "lift-counts",
+    target_arch = "aarch64",
+    target_os = "macos",
+    target_endian = "little"
+))]
+#[allow(unsafe_code)]
+pub mod sme2_counts;

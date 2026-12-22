@@ -2,7 +2,7 @@ use super::super::OwnedWitness as OwnedNativeWitness;
 use super::prover::{
     fold_block_wide, pack_keys, run_native_rounds, send_ext6, y_cell_residue, BIND_TASK_RECORDS,
 };
-#[cfg(all(target_arch = "x86_64", not(target_feature = "avx2")))]
+#[cfg(target_arch = "x86_64")]
 use super::prover::{init_backward_diffs, step_backward_diffs};
 #[cfg(feature = "parallel-verifier")]
 use super::verifier::VERIFIER_TASK_KEYS;

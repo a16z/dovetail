@@ -14,7 +14,7 @@
 //! constant-time audit. Native acceptance and trace generation do not establish
 //! aggregate proof soundness; this crate contains no aggregation protocol or
 //! polynomial commitment scheme.
-// Only ntt/neon.rs may allow unsafe code.
+// Only the kernels under `ntt` and `expand::simd` may allow unsafe code.
 #![deny(clippy::undocumented_unsafe_blocks)]
 // Use the names and signed coefficient representation from the ML-DSA arithmetic.
 #![allow(clippy::module_name_repetitions, clippy::similar_names)]
@@ -38,6 +38,8 @@ mod rounding;
 pub mod scheme;
 pub mod shake_trace;
 pub mod witness;
+#[cfg(target_arch = "x86_64")]
+mod x86_level;
 
 pub use error::{Error, Result};
 pub use params::{ParameterSet, Params};

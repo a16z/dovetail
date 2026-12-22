@@ -118,6 +118,14 @@ pub fn expand_matrices_with_usage(
         }
     }
 
+    #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+    if let Some(token) = dovetail_keccak::Sha3Token::detect_unpinned() {
+        let cells = params.k * params.l;
+        if cells.is_multiple_of(2) {
+            return expand_matrices_with_usage_sha3_inreg(token, params, seeds, entries);
+        }
+    }
+
     let mut result = Vec::new();
     dovetail_keccak::with_backend(ExpandWithUsage {
         params,
@@ -126,6 +134,78 @@ pub fn expand_matrices_with_usage(
         result: &mut result,
     });
     result
+}
+
+/// Complete the two entries whose first five blocks gave `filled`
+/// coefficients: `overflow` holds the states of those fifth blocks. Returns
+/// the blocks that each entry consumed.
+#[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+fn finish_sha3_inreg_pair_refill(
+    token: dovetail_keccak::Sha3Token,
+    overflow: &mut dovetail_keccak::InterleavedStatePair,
+    mut filled: [usize; 2],
+    entries: &mut [&mut Coefficients; 2],
+) -> [usize; 2] {
+    let mut blocks = [crate::bounded::MATRIX_BLOCKS_PER_ENTRY; 2];
+    while filled.iter().any(|&filled| filled < RING_DEGREE) {
+        token.permute_pair_interleaved(overflow);
+        for lane in 0..2 {
+            if filled[lane] < RING_DEGREE {
+                let block = core::array::from_fn(|word| overflow.0[2 * word + lane]);
+                append_ntt_words(entries[lane], &mut filled[lane], &block);
+                blocks[lane] += 1;
+            }
+        }
+    }
+    blocks
+}
+
+#[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+fn expand_matrices_with_usage_sha3_inreg(
+    token: dovetail_keccak::Sha3Token,
+    params: &Params,
+    seeds: &[[u8; 32]],
+    entries: &mut [&mut Coefficients],
+) -> Vec<crate::Result<MatrixUsage>> {
+    use crate::bounded::MATRIX_BLOCKS_PER_ENTRY;
+    use dovetail_keccak::{InterleavedStatePair, SHAKE_SUFFIX};
+
+    // Each 168-byte SHAKE128 block holds at most 56 3-byte candidates (4 * 56 = 224 < 256),
+    // so every ML-DSA matrix polynomial requires at least 5 blocks.
+    debug_assert_eq!(MATRIX_BLOCKS_PER_ENTRY, 5);
+    let cells = params.k * params.l;
+    let cols = params.l;
+    assert_eq!(entries.len(), seeds.len() * cells);
+
+    let mut results = Vec::with_capacity(seeds.len());
+    let mut overflow = InterleavedStatePair([0_u64; 50]);
+    let mut blocks = vec![0_usize; cells];
+
+    for (seed, seed_entries) in seeds.iter().zip(entries.chunks_exact_mut(cells)) {
+        let seed_words: [u64; 4] = core::array::from_fn(|i| {
+            u64::from_le_bytes(seed[8 * i..8 * i + 8].try_into().expect("8-byte word"))
+        });
+        for (pair, polys) in seed_entries.as_chunks_mut::<2>().0.iter_mut().enumerate() {
+            let e0 = 2 * pair;
+            let e1 = e0 + 1;
+            let s0 =
+                (e0 % cols) as u64 | (((e0 / cols) as u64) << 8) | (u64::from(SHAKE_SUFFIX) << 16);
+            let s1 =
+                (e1 % cols) as u64 | (((e1 / cols) as u64) << 8) | (u64::from(SHAKE_SUFFIX) << 16);
+            let [poly0, poly1] = &mut *polys;
+            let filled = token.expand_pair_5blocks_inreg(
+                [&seed_words; 2],
+                [s0, s1],
+                poly0,
+                poly1,
+                &mut overflow,
+            );
+            [blocks[e0], blocks[e1]] =
+                finish_sha3_inreg_pair_refill(token, &mut overflow, filled, polys);
+        }
+        results.push(MatrixUsage::new(blocks.iter().copied()));
+    }
+    results
 }
 
 /// [`expand_matrices_with_usage`] with an explicit Keccak backend.
@@ -258,55 +338,30 @@ fn start_stream(
 /// A shorter tail needs a buffer because the block may contain more
 /// accepted coefficients than the tail can hold.
 fn append_ntt_words(poly: &mut Coefficients, filled: &mut usize, words: &[u64; RATE_WORDS]) {
+    append_ntt_words_with(simd::write_ntt_block, poly, filled, words);
+}
+
+/// [`append_ntt_words`] with `write`, one form of the rejection step.
+#[inline]
+fn append_ntt_words_with(
+    write: impl Fn(&mut [i32; BLOCK_CANDIDATES], &[u64; RATE_WORDS]) -> usize,
+    poly: &mut Coefficients,
+    filled: &mut usize,
+    words: &[u64; RATE_WORDS],
+) {
     let tail = &mut poly[*filled..];
     if let Some(dst) = tail.first_chunk_mut::<BLOCK_CANDIDATES>() {
-        *filled += write_ntt_block(dst, words);
+        *filled += write(dst, words);
     } else {
         let mut accepted = [0_i32; BLOCK_CANDIDATES];
-        let take = write_ntt_block(&mut accepted, words).min(tail.len());
+        let take = write(&mut accepted, words).min(tail.len());
         tail[..take].copy_from_slice(&accepted[..take]);
         *filled += take;
     }
 }
 
-/// Write accepted candidates in stream order, leaving the rest of the
-/// destination untouched even if the last candidate is rejected.
-fn write_ntt_block(accepted: &mut [i32; BLOCK_CANDIDATES], words: &[u64; RATE_WORDS]) -> usize {
-    const MASK: u64 = (1 << 23) - 1;
-    let mut count = 0;
-    // `RATE_WORDS` is a multiple of three, so the chunks are the whole block.
-    for &[a, b, c] in words.as_chunks::<3>().0 {
-        let candidates = [
-            a,
-            a >> 24,
-            (a >> 48) | (b << 16),
-            b >> 8,
-            b >> 32,
-            (b >> 56) | (c << 8),
-            c >> 16,
-            c >> 40,
-        ]
-        .map(|candidate| (candidate & MASK) as u32);
-        // `count` is at most the number of candidates read before these
-        // eight, so every write below stays inside the buffer.
-        let passing: usize = candidates
-            .iter()
-            .map(|&value| usize::from(value < crate::params::Q))
-            .sum();
-        if passing == candidates.len() {
-            accepted[count..count + passing].copy_from_slice(&candidates.map(|value| value as i32));
-            count += passing;
-        } else {
-            for value in candidates {
-                if value < crate::params::Q {
-                    accepted[count] = value as i32;
-                    count += 1;
-                }
-            }
-        }
-    }
-    count
-}
+#[allow(unsafe_code)] // Kernels compiled for CPU features, after their detection.
+mod simd;
 
 /// The walk over the bytes of one rate block, candidate by candidate: the
 /// rule that `append_ntt_words` is compared with.

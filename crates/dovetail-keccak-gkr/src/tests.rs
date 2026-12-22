@@ -1,6 +1,5 @@
 //! Kernel tests that need no reduction, and the test transcripts of the chain's tests.
 
-use crate::power::PowerField;
 use crate::primitives::test_rng::Rng;
 use crate::transcript::test_challenger::TestChallenger;
 use crate::{Challenger, Draw, F};
@@ -20,24 +19,6 @@ fn carryless_multiply_matches_the_portable_product() {
     {
         assert_eq!(mul_wide(a, b), portable(a, b), "{a:#x} * {b:#x}");
     }
-}
-
-#[test]
-fn power_basis_preserves_field_arithmetic() {
-    let mut rng = Rng::new(17);
-    for _ in 0..5 {
-        let s = rng.ext();
-        let p = PowerField::new(s).unwrap();
-        for _ in 0..100 {
-            let a = rng.ext();
-            let b = rng.ext();
-            let ap = p.encode(a);
-            let bp = p.encode(b);
-            assert_eq!(p.to_field(&ap), a);
-            assert_eq!(p.to_field(&p.mul(&ap, &bp)), a * b);
-        }
-    }
-    assert!(PowerField::new(F::ONE).is_none());
 }
 
 // Replay fixes future challenges to isolate each algebraic check from Fiat–Shamir

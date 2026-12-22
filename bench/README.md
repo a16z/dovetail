@@ -220,16 +220,17 @@ have no byte counts.
 Rebuild the CLI without `--features trace` before timing uninstrumented runs.
 
 
-## Measuring Hamming distances on Apple silicon
+## Comparing the SME2 kernels on Apple silicon
 
-On macOS, the prover can use SME2 binary outer products to count bit
-differences. The fast path requires BMOPA and a 64-byte streaming vector
-length. The prover falls back to the ordinary implementation when the
-machine or the executing thread cannot run the kernel.
+On macOS, the prover uses SME2 outer products in three kernels: Hamming
+distances, the bit-test projection and the parity bridge row counts. They
+require BMOPA and a 64-byte streaming vector length. The prover falls back to
+the ordinary implementation when the machine or the executing thread cannot
+run a kernel.
 
-By default, the kernel uses up to one worker per input tile, within the
-current thread pool. To compare runs with the same pool size, set
-`DOVETAIL_SME_WORKERS=0` to disable the kernel or set a positive integer to
-cap the workers that pack and process tiles. The value `all` restores the
-default. Set the variable before launching each process. Compare the proof
+By default, each kernel uses up to one worker per tile, strip or batch of its
+input, within the current thread pool. To compare runs with the same pool
+size, set `DOVETAIL_SME_WORKERS=0` to disable all three kernels or set a
+positive integer to cap their workers. The value `all` restores the default.
+Set the variable before launching each process. Compare the proof
 digest and end-to-end time at 32,768 records.

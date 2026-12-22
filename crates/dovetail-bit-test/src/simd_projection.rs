@@ -409,8 +409,9 @@ fn check_grid_shape<const R: usize, const S: usize>(
     }
 }
 
-/// AVX2 centered counts using two 4-bit table shuffles per byte, with SAD
-/// widening every 31 vectors. The byte accumulator is at most 31*8=248.
+/// AVX2 centered counts using a Harley-Seal carry-save adder (CSA) network over
+/// blocks of eight 256-bit vectors (32 `u64` words), with nibble-LUT popcount and
+/// SAD widening for residual words.
 /// # Safety
 /// The caller must establish AVX2 support. Shape and accumulator bounds are checked.
 #[allow(clippy::cast_possible_wrap)] // check_grid_shape bounds each negative count by i64::MAX.
@@ -435,68 +436,76 @@ pub(crate) unsafe fn centered_popcount_grid_avx2<const R: usize, const S: usize>
 
 #[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "avx2")]
-#[allow(clippy::cast_possible_wrap)] // The caller checks the lane sum bound 64 * len <= i64::MAX.
+#[allow(clippy::cast_possible_wrap, clippy::too_many_lines)] // The caller checks the lane sum bound 64 * len <= i64::MAX.
 unsafe fn centered_grid_avx2<const R: usize, const S: usize>(
     sources: &[&[u64]; S],
     active: &[&[u64]; R],
     negative: &[&[u64]; R],
 ) -> [[i64; S]; R] {
+    use crate::avx2_popcount::{sum_lanes, CarrySaveCount, NibbleCount};
     use std::arch::x86_64::{
-        __m256i, _mm256_add_epi64, _mm256_add_epi8, _mm256_and_si256, _mm256_loadu_si256,
-        _mm256_sad_epu8, _mm256_set1_epi8, _mm256_setr_epi8, _mm256_setzero_si256,
-        _mm256_shuffle_epi8, _mm256_srli_epi16, _mm256_storeu_si256, _mm256_xor_si256,
+        __m256i, _mm256_add_epi64, _mm256_and_si256, _mm256_loadu_si256, _mm256_setzero_si256,
+        _mm256_xor_si256,
     };
-    // SAFETY: the target_feature contract requires AVX2. check_grid_shape
-    // checks equal lengths and i64 capacity. Each unaligned load
-    // takes four whole words. The 31-vector cap keeps byte sums at most 248
-    // and the unaligned store fills exactly four local u64 lanes.
+
+    // SAFETY: the target_feature contract requires AVX2. check_grid_shape checks equal
+    // lengths and i64 capacity. Each unaligned load takes four whole words.
     unsafe {
-        let table = _mm256_setr_epi8(
-            0, 1, 1, 2, 1, 2, 2, 3, 1, 2, 2, 3, 2, 3, 3, 4, 0, 1, 1, 2, 1, 2, 2, 3, 1, 2, 2, 3, 2,
-            3, 3, 4,
-        );
-        let nibble = _mm256_set1_epi8(15);
+        let count = NibbleCount::new();
         let zero = _mm256_setzero_si256();
-        let mut totals = [[zero; S]; R];
         let len = sources[0].len();
+        let mut blocks = [[CarrySaveCount::new(); S]; R];
+
         let mut word = 0;
-        while word + 4 <= len {
-            let vectors = ((len - word) / 4).min(31);
-            let mut bytes = [[zero; S]; R];
-            for _ in 0..vectors {
-                let x: [__m256i; S] = std::array::from_fn(|s| {
-                    _mm256_loadu_si256(sources[s].as_ptr().add(word).cast())
-                });
-                for r in 0..R {
-                    let a = _mm256_loadu_si256(active[r].as_ptr().add(word).cast());
-                    let n = _mm256_loadu_si256(negative[r].as_ptr().add(word).cast());
-                    for s in 0..S {
-                        let bits = _mm256_xor_si256(_mm256_and_si256(x[s], a), n);
-                        let lo = _mm256_and_si256(bits, nibble);
-                        // Mask after the 16-bit shift to remove adjacent-byte bits.
-                        let hi = _mm256_and_si256(_mm256_srli_epi16::<4>(bits), nibble);
-                        let pop = _mm256_add_epi8(
-                            _mm256_shuffle_epi8(table, lo),
-                            _mm256_shuffle_epi8(table, hi),
-                        );
-                        bytes[r][s] = _mm256_add_epi8(bytes[r][s], pop);
-                    }
-                }
-                word += 4;
-            }
+        while word + 32 <= len {
+            let x: [[__m256i; S]; 8] = std::array::from_fn(|k| {
+                std::array::from_fn(|s| {
+                    _mm256_loadu_si256(sources[s].as_ptr().add(word + 4 * k).cast())
+                })
+            });
             for r in 0..R {
-                for s in 0..S {
-                    totals[r][s] =
-                        _mm256_add_epi64(totals[r][s], _mm256_sad_epu8(bytes[r][s], zero));
+                let mut a = [zero; 8];
+                let mut n = [zero; 8];
+                for k in 0..8 {
+                    let off = word + 4 * k;
+                    a[k] = _mm256_loadu_si256(active[r].as_ptr().add(off).cast());
+                    n[k] = _mm256_loadu_si256(negative[r].as_ptr().add(off).cast());
                 }
+                for s in 0..S {
+                    blocks[r][s].add_eight(
+                        |k| _mm256_xor_si256(_mm256_and_si256(x[k][s], a[k]), n[k]),
+                        count,
+                    );
+                }
+            }
+            word += 32;
+        }
+
+        let mut totals = [[zero; S]; R];
+        for r in 0..R {
+            for s in 0..S {
+                totals[r][s] = blocks[r][s].lanes(count);
             }
         }
+
+        while word + 4 <= len {
+            let x: [__m256i; S] =
+                std::array::from_fn(|s| _mm256_loadu_si256(sources[s].as_ptr().add(word).cast()));
+            for r in 0..R {
+                let a = _mm256_loadu_si256(active[r].as_ptr().add(word).cast());
+                let n = _mm256_loadu_si256(negative[r].as_ptr().add(word).cast());
+                for s in 0..S {
+                    let bits = _mm256_xor_si256(_mm256_and_si256(x[s], a), n);
+                    totals[r][s] = _mm256_add_epi64(totals[r][s], count.lanes(bits));
+                }
+            }
+            word += 4;
+        }
+
         let mut counts = [[0i64; S]; R];
         for r in 0..R {
             for s in 0..S {
-                let mut lanes = [0u64; 4];
-                _mm256_storeu_si256(lanes.as_mut_ptr().cast(), totals[r][s]);
-                counts[r][s] = lanes.into_iter().sum::<u64>() as i64;
+                counts[r][s] = sum_lanes(totals[r][s]) as i64;
                 for i in word..len {
                     counts[r][s] +=
                         i64::from(((sources[s][i] & active[r][i]) ^ negative[r][i]).count_ones());
@@ -735,6 +744,7 @@ mod grid_tests {
             }
         }
     }
+    #[cfg(target_arch = "x86_64")]
     fn check_x86<const R: usize, const S: usize>() {
         // Slice offsets cover 8-byte-aligned inputs that are not necessarily
         // 32/64-byte aligned. Lengths straddle SIMD and 31-vector flush boundaries.
@@ -817,8 +827,14 @@ mod grid_tests {
         }
     }
 
+    #[cfg(target_arch = "x86_64")]
     #[test]
     fn x86_all_tiles_match_signed_scalar_with_unaligned_slices_and_tails() {
+        crate::x86_level::check_required(&[
+            ("avx2 grid", avx2_available()),
+            ("avx512 grid", avx512_available()),
+            ("avx512vl grid", avx512vl_available()),
+        ]);
         check_x86::<1, 1>();
         check_x86::<1, 2>();
         check_x86::<1, 4>();

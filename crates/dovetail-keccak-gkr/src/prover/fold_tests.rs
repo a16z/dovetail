@@ -6,24 +6,26 @@ fn fold_every_row(
     round: &Round,
     src: &[u64],
     dst: &mut [u64],
-    rho: &Element,
+    rho: F,
     eq: &[F],
     one: One,
 ) -> (F, F, F) {
     let rows = src.len() / (2 * ROW);
     if rows == 1 {
-        round
-            .field
-            .fold_row(&mut dst[..ROW], &src[..ROW], &src[ROW..], rho, BITS);
+        let (dst0, dst1) = dst[..ROW].split_at_mut(BITS);
+        let (lo0, lo1) = src[..ROW].split_at(BITS);
+        let (hi0, hi1) = src[ROW..2 * ROW].split_at(BITS);
+        std_gf128::fold_row_planes((dst0, dst1), (lo0, lo1), (hi0, hi1), rho, BITS);
         return (F::ZERO, F::ZERO, F::ZERO);
     }
     let mut sums = RoundSums::default();
     for (t, pair) in dst.as_chunks_mut::<{ 2 * ROW }>().0.iter_mut().enumerate() {
         for (half, out) in pair.as_chunks_mut::<ROW>().0.iter_mut().enumerate() {
             let quad = &src[(4 * t + 2 * half) * ROW..][..2 * ROW];
-            round
-                .field
-                .fold_row(out, &quad[..ROW], &quad[ROW..], rho, BITS);
+            let (dst0, dst1) = out.split_at_mut(BITS);
+            let (lo0, lo1) = quad[..ROW].split_at(BITS);
+            let (hi0, hi1) = quad[ROW..2 * ROW].split_at(BITS);
+            std_gf128::fold_row_planes((dst0, dst1), (lo0, lo1), (hi0, hi1), rho, BITS);
         }
         round.add_pair(&mut sums, &pair[..], eq[t], one);
     }
@@ -63,14 +65,13 @@ fn rows_read_are_whole_tasks_at_least_one_and_within_the_table() {
 fn folds_of_the_rows_read_match_folds_of_every_row() {
     let mut rng = Rng::new(2903);
     let s = rng.ext();
-    let field = PowerField::new(s).unwrap();
     let claim = Claim {
         value: F::ZERO,
         mu: [F::ZERO; crate::rmfe::PACK],
         point: vec![],
         weights: rng.ext_vec(BITS),
     };
-    let round = Round::new(&field, &claim, s, rng.ext());
+    let round = Round::new(&claim, s, rng.ext());
     for total in [2usize, 4, 8, 16, 32] {
         let mut counts = vec![0, 1, 2, 3, 5, 6, 7, 14, total - 2, total - 1, total];
         counts.retain(|&data| data <= total);
@@ -85,12 +86,12 @@ fn folds_of_the_rows_read_match_folds_of_every_row() {
             every[first * ROW..].fill(0);
             let (mut data, mut rows) = (first, total);
             while rows > 1 {
-                let rho = field.encode(rng.ext());
+                let rho = rng.ext();
                 let eq = rng.ext_vec((rows / 4).max(1));
                 let mut dst = random_words(&mut rng, rows / 2 * ROW);
                 let mut every_dst = random_words(&mut rng, rows / 2 * ROW);
-                let (values, folded) = round.fold(&src, &mut dst, data, &rho, &eq, one);
-                let expected = fold_every_row(&round, &every, &mut every_dst, &rho, &eq, one);
+                let (values, folded) = round.fold(&src, &mut dst, data, rho, &eq, one);
+                let expected = fold_every_row(&round, &every, &mut every_dst, rho, &eq, one);
                 assert_eq!(values, expected, "{context}, {rows} rows");
                 if rows > 2 {
                     assert!(

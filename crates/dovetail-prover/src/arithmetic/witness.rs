@@ -10,7 +10,7 @@ use dovetail_types::{
     },
     ParamSet,
 };
-use jolt_field::{ExtField, Ring, Unreduced, Zero};
+use jolt_field::{ExtField, Ring, Zero};
 #[cfg(feature = "parallel")]
 use rayon::prelude::*;
 
@@ -143,7 +143,17 @@ impl<const C: usize> ProjectedRecord<C> {
 /// Maximum number of records between reductions of the integer accumulators.
 pub const TILE_RECS: usize = 256;
 
-/// Aggregate a dense tile using the full low encoding and split weight limbs.
+/// Aggregate a dense tile using 32-bit split weight limbs into `u64` accumulators
+/// so the inner loop auto-vectorizes (`umlal.2d` on NEON, `vpmuludq` on AVX2/AVX-512).
+///
+/// Overflow bound per accumulator lane:
+/// - `z_biased <= 4 * gamma1 <= 2^21` (ML-DSA-65/87), so over `TILE_RECS = 256` records:
+///   `256 * 2^21 * (2^32 - 1) < 2^61 < 2^64`.
+/// - For ML-DSA-44 (`HIGH_MASK_U8 = 63`, `GAMMA2 = 95_232`),
+///   `y_lin <= 2 * 95_232 * 63 + 95_232 + (2^22 - 1) = 16_288_767 < 2^24`,
+///   so `256 * 16_288_767 * (2^32 - 1) = 17_909_688_714_464_067_840 < u64::MAX`
+///   (padded ML-DSA-65/87 use `projected_tile` instead, and the compile-time
+///   assertion checks the exact `P::HIGH_MASK_U8`/`P::GAMMA2` expression).
 fn dense_tile<P: ParamSet, const C: usize>(
     start: usize,
     weights: &[Ext2],
@@ -153,16 +163,38 @@ fn dense_tile<P: ParamSet, const C: usize>(
     bias: u128,
 ) -> [Vec<Ext2>; 2] {
     assert!(weights.len() <= TILE_RECS);
+    const {
+        let max_z: u128 = 4 * (P::SET.params().gamma1() as u128);
+        let max_y: u128 = 2 * (P::GAMMA2 as u128) * (P::HIGH_MASK_U8 as u128)
+            + (P::GAMMA2 as u128)
+            + ((1_u128 << 22) - 1);
+        assert!((TILE_RECS as u128) * max_z * (u32::MAX as u128) < (u64::MAX as u128));
+        assert!((TILE_RECS as u128) * max_y * (u32::MAX as u128) < (u64::MAX as u128));
+    }
     let bias_field = record_bias_field(bias);
-    let bias = bias as i64;
     let bias_i32 = bias as i32;
-    let gamma2_u64 = P::GAMMA2;
-    let alpha_u64 = 2 * P::GAMMA2;
-    let mut z_acc = vec![<Ext2 as Unreduced>::SmallProduct::zero(); C];
-    let mut y_acc = vec![<Ext2 as Unreduced>::SmallProduct::zero(); C];
+    let gamma2_u32 = P::GAMMA2 as u32;
+    let alpha_u32 = (2 * P::GAMMA2) as u32;
+    let high_mask = P::HIGH_MASK_U8;
+
+    let mut z_lo0 = [0_u64; C];
+    let mut z_hi0 = [0_u64; C];
+    let mut z_lo1 = [0_u64; C];
+    let mut z_hi1 = [0_u64; C];
+    let mut y_lo0 = [0_u64; C];
+    let mut y_hi0 = [0_u64; C];
+    let mut y_lo1 = [0_u64; C];
+    let mut y_hi1 = [0_u64; C];
     let mut tile_eq_sum = Ext2::zero();
+
     for (t, &er) in weights.iter().enumerate() {
         tile_eq_sum += er;
+        let c0 = er.c0().to_canonical_u64();
+        let c1 = er.c1().to_canonical_u64();
+        let w_lo0 = u64::from(c0 as u32);
+        let w_hi0 = u64::from((c0 >> 32) as u32);
+        let w_lo1 = u64::from(c1 as u32);
+        let w_hi1 = u64::from((c1 >> 32) as u32);
         let rec_off = (start + t) * C;
         let z_rec = &z[rec_off..rec_off + C];
         let l_rec = &low[rec_off..rec_off + C];
@@ -171,20 +203,32 @@ fn dense_tile<P: ParamSet, const C: usize>(
         for idx in 0..C {
             debug_assert!(z_rec[idx] >= -bias_i32 && z_rec[idx] <= bias_i32);
             debug_assert!(l_rec[idx] >= 0 && l_rec[idx] < (1 << 22));
-            let z_biased = (i64::from(z_rec[idx]) + bias) as u64;
-            z_acc[idx] += er.mul_u64_unreduced(z_biased);
-            let y_lin = alpha_u64 * u64::from((h_rec[idx] as u8) & P::HIGH_MASK_U8)
-                + gamma2_u64 * u64::from(s_rec[idx] != 0)
-                + (l_rec[idx] as u64);
-            y_acc[idx] += er.mul_u64_unreduced(y_lin);
+            let zv = u64::from(z_rec[idx].wrapping_add(bias_i32) as u32);
+            z_lo0[idx] += zv * w_lo0;
+            z_hi0[idx] += zv * w_hi0;
+            z_lo1[idx] += zv * w_lo1;
+            z_hi1[idx] += zv * w_hi1;
+            let yv = u64::from(
+                alpha_u32 * u32::from((h_rec[idx] as u8) & high_mask)
+                    + gamma2_u32 * u32::from(s_rec[idx] != 0)
+                    + (l_rec[idx] as u32),
+            );
+            y_lo0[idx] += yv * w_lo0;
+            y_hi0[idx] += yv * w_hi0;
+            y_lo1[idx] += yv * w_lo1;
+            y_hi1[idx] += yv * w_hi1;
         }
     }
     let tile_z_bias = tile_eq_sum * bias_field;
     let mut z_out = Vec::with_capacity(C);
     let mut y_out = Vec::with_capacity(C);
     for idx in 0..C {
-        z_out.push(<Ext2 as Unreduced>::reduce_small_product(z_acc[idx]) - tile_z_bias);
-        y_out.push(<Ext2 as Unreduced>::reduce_small_product(y_acc[idx]));
+        let z0 = Fp::from_u128(u128::from(z_lo0[idx]) + (u128::from(z_hi0[idx]) << 32));
+        let z1 = Fp::from_u128(u128::from(z_lo1[idx]) + (u128::from(z_hi1[idx]) << 32));
+        z_out.push(Ext2::new(z0, z1) - tile_z_bias);
+        let y0 = Fp::from_u128(u128::from(y_lo0[idx]) + (u128::from(y_hi0[idx]) << 32));
+        let y1 = Fp::from_u128(u128::from(y_lo1[idx]) + (u128::from(y_hi1[idx]) << 32));
+        y_out.push(Ext2::new(y0, y1));
     }
     [z_out, y_out]
 }
@@ -228,13 +272,6 @@ pub struct ArithmeticWitness<'a> {
 
 pub type QuotientAndResidueSlices = (Vec<i64>, Vec<i32>, Vec<u64>);
 
-type RecordQuotientPack = (
-    [i64; LIVE_ROWS],
-    [i32; LIVE_ROWS],
-    [u64; RECORD_WORDS],
-    [u64; RECORD_WORDS],
-);
-
 /// Compute the 6 integer quotients `V_{t, r}` and centered residues `v_{t, r}`
 /// per record from the key-independent `ColumnWeights`, and pack them into the
 /// two late `V` slices (`2 * 4 * N` packed `u64` words: slice 0 = 35-bit `V`,
@@ -257,9 +294,18 @@ pub fn compute_slices_for<'a, P: ParamSet, const C: usize, const G: i32>(
         witness.validate_shape::<P>(records, col_weights.cells())?;
     }
 
-    let compute_rec = |t: usize| -> Result<RecordQuotientPack, AkitaError> {
-        // Dense records already occupy the whole cube. Only padded records
-        // need a checked copy with zeroed suffixes before the integer dot.
+    let slice_words = records * RECORD_WORDS;
+    let mut v_quots = vec![0_i64; records * LIVE_ROWS];
+    let mut v_res = vec![0_i32; records * LIVE_ROWS];
+    let mut v_words = vec![0_u64; 2 * slice_words];
+    let (q_slice, r_slice) = v_words.split_at_mut(slice_words);
+
+    #[allow(clippy::type_complexity)]
+    let fill_rec = |(t, (((q_out, r_out), qw_out), rw_out)): (
+        usize,
+        (((&mut [i64], &mut [i32]), &mut [u64]), &mut [u64]),
+    )|
+     -> Result<(), AkitaError> {
         let projected;
         let (z_rec, y_lift) = if P::L < P::BLOCKS {
             projected = witness.project_with::<P, C>(t, hooks)?;
@@ -289,30 +335,45 @@ pub fn compute_slices_for<'a, P: ParamSet, const C: usize, const G: i32>(
             ress[r] = res;
             quots[r] = quot;
         }
-        let q_words = pack_v_quot_record(&quots)?;
-        let r_words = pack_v_res_record(&ress)?;
-        Ok((quots, ress, q_words, r_words))
+        let qw = pack_v_quot_record(&quots)?;
+        let rw = pack_v_res_record(&ress)?;
+        q_out.copy_from_slice(&quots);
+        r_out.copy_from_slice(&ress);
+        qw_out.copy_from_slice(&qw);
+        rw_out.copy_from_slice(&rw);
+        Ok(())
     };
 
     #[cfg(feature = "parallel")]
-    let per_rec: Vec<_> = (0..records)
-        .into_par_iter()
-        .map(compute_rec)
-        .collect::<Result<_, _>>()?;
+    v_quots
+        .par_chunks_exact_mut(LIVE_ROWS)
+        .zip(v_res.par_chunks_exact_mut(LIVE_ROWS))
+        .zip(q_slice.par_chunks_exact_mut(RECORD_WORDS))
+        .zip(r_slice.par_chunks_exact_mut(RECORD_WORDS))
+        .enumerate()
+        .try_for_each(fill_rec)?;
     #[cfg(not(feature = "parallel"))]
-    let per_rec: Vec<_> = (0..records).map(compute_rec).collect::<Result<_, _>>()?;
+    v_quots
+        .as_chunks_mut::<LIVE_ROWS>()
+        .0
+        .iter_mut()
+        .zip(v_res.as_chunks_mut::<LIVE_ROWS>().0.iter_mut())
+        .zip(q_slice.as_chunks_mut::<RECORD_WORDS>().0.iter_mut())
+        .zip(r_slice.as_chunks_mut::<RECORD_WORDS>().0.iter_mut())
+        .enumerate()
+        .try_for_each(|(t, (((q_out, r_out), qw_out), rw_out))| {
+            fill_rec((
+                t,
+                (
+                    (
+                        (q_out.as_mut_slice(), r_out.as_mut_slice()),
+                        qw_out.as_mut_slice(),
+                    ),
+                    rw_out.as_mut_slice(),
+                ),
+            ))
+        })?;
 
-    let slice_words = records * RECORD_WORDS;
-    let mut v_quots = Vec::with_capacity(records * LIVE_ROWS);
-    let mut v_res = Vec::with_capacity(records * LIVE_ROWS);
-    let mut v_words = vec![0_u64; 2 * slice_words];
-    let (q_slice, r_slice) = v_words.split_at_mut(slice_words);
-    for (t, (quots, ress, qw, rw)) in per_rec.into_iter().enumerate() {
-        v_quots.extend_from_slice(&quots);
-        v_res.extend_from_slice(&ress);
-        q_slice[t * RECORD_WORDS..(t + 1) * RECORD_WORDS].copy_from_slice(&qw);
-        r_slice[t * RECORD_WORDS..(t + 1) * RECORD_WORDS].copy_from_slice(&rw);
-    }
     Ok((v_quots, v_res, v_words))
 }
 

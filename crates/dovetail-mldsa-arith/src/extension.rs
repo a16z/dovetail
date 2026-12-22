@@ -394,7 +394,7 @@ pub struct BaseGroupedTask<'a, const M: usize> {
     stride: usize,
     weights: [Ext6; M],
 }
-#[cfg_attr(any(), rustfmt::skip)] #[cfg(any(test, target_feature = "avx2", not(all(feature = "prover", target_arch = "x86_64"))))] // Only rustfmt sees the skip. Keep later line numbers stable.
+#[cfg_attr(any(), rustfmt::skip)] #[cfg(any(test, not(all(feature = "prover", target_arch = "x86_64"))))] // Only rustfmt sees the skip. Keep later line numbers stable.
 impl<const M: usize> BaseGroupedTask<'_, M> {
     /// Fold `M` contiguous base-residue records per block with `M` extension
     /// weights: `M <= 64` products per coordinate fit below `2^52 < 2^55`.
@@ -442,7 +442,7 @@ pub struct BaseGroupedSumTask<'a, const M: usize> {
     stride: usize,
     weights: [Ext6; M],
 }
-#[cfg_attr(any(), rustfmt::skip)] #[cfg(any(test, target_feature = "avx2", not(all(feature = "prover", target_arch = "x86_64"))))] // Only rustfmt sees the skip. Keep later line numbers stable.
+#[cfg_attr(any(), rustfmt::skip)] #[cfg(any(test, not(all(feature = "prover", target_arch = "x86_64"))))] // Only rustfmt sees the skip. Keep later line numbers stable.
 impl<const M: usize> BaseGroupedSumTask<'_, M> {
     /// Fold both halves of a grouped block chunk from contiguous base residues
     /// and return their part of the next round's `[c0, c2]` pair sums.
@@ -533,17 +533,17 @@ impl<const M: usize> BaseGroupedSumTask<'_, M> {
         [constant.finish(), leading.finish()]
     }
 }
-#[cfg_attr(any(), rustfmt::skip)] #[cfg(any(test, target_feature = "avx2", not(all(feature = "prover", target_arch = "x86_64"))))] // Only rustfmt sees the skip. Keep later line numbers stable.
+#[cfg_attr(any(), rustfmt::skip)] #[cfg(any(test, not(all(feature = "prover", target_arch = "x86_64"))))] // Only rustfmt sees the skip. Keep later line numbers stable.
 /// Multiply each cell of six coordinate planes `src` by `factor`, writing the
 /// reduced words into `dst`.
 ///
-/// Precondition: every `src` and `dst` slice has the same length, and every
+/// Panics if the slices of `src` and `dst` do not all have one length. Every
 /// input word in `src` is below `q`. Each matrix entry is below `q`, so each
 /// accumulator satisfies `acc <= 6 * (q - 1)^2 < 2^48.6 < 2^55` before `reduce55`.
 pub fn scale_plane_slices(src: &[&[u32]; DEGREE], factor: Ext6, dst: &mut [&mut [u32]; DEGREE]) {
     let len = src[0].len();
-    debug_assert!(src.iter().all(|s| s.len() == len));
-    debug_assert!(dst.iter().all(|d| d.len() == len));
+    assert!(src.iter().all(|s| s.len() == len), "planes of one length");
+    assert!(dst.iter().all(|d| d.len() == len), "planes of one length");
     let matrix = multiplication_matrix(factor);
     let (s0, s1, s2, s3, s4, s5) = (src[0], src[1], src[2], src[3], src[4], src[5]);
     for (out, row) in dst.iter_mut().zip(&matrix) {
@@ -618,7 +618,7 @@ pub struct FoldTask<'a> {
     pairs: [(&'a mut [u32], &'a [u32]); DEGREE],
     matrix: [[u64; DEGREE]; DEGREE],
 }
-#[cfg_attr(any(), rustfmt::skip)] #[cfg(any(test, target_feature = "avx2", not(all(feature = "prover", target_arch = "x86_64"))))] // Only rustfmt sees the skip. Keep later line numbers stable.
+#[cfg_attr(any(), rustfmt::skip)] #[cfg(any(test, not(all(feature = "prover", target_arch = "x86_64"))))] // Only rustfmt sees the skip. Keep later line numbers stable.
 impl FoldTask<'_> {
     /// Fold the cells of the task: 36 products of words and six reductions
     /// a pair. A difference is below `2 q` and an entry of the matrix below
@@ -641,7 +641,7 @@ impl FoldTask<'_> {
 /// half the table above them.
 type FoldPairs<'a> = [(&'a mut [u32], &'a [u32]); DEGREE];
 
-#[cfg_attr(any(), rustfmt::skip)] #[cfg(any(test, target_feature = "avx2", not(all(feature = "prover", target_arch = "x86_64"))))] // Only rustfmt sees the skip. Keep later line numbers stable.
+#[cfg_attr(any(), rustfmt::skip)] #[cfg(any(test, not(all(feature = "prover", target_arch = "x86_64"))))] // Only rustfmt sees the skip. Keep later line numbers stable.
 /// Fold the cells `start..end` of `pairs`, at most [`BLOCK`] of them, by
 /// the matrix of a challenge: the lower cell becomes
 /// `low + challenge (high - low)`. `differences` is scratch.
@@ -737,7 +737,7 @@ pub struct FoldSumTask<'a> {
     values: FoldedValues<'a>,
     matrix: [[u64; DEGREE]; DEGREE],
 }
-#[cfg_attr(any(), rustfmt::skip)] #[cfg(any(test, target_feature = "avx2", not(all(feature = "prover", target_arch = "x86_64"))))] // Only rustfmt sees the skip. Keep later line numbers stable.
+#[cfg_attr(any(), rustfmt::skip)] #[cfg(any(test, not(all(feature = "prover", target_arch = "x86_64"))))] // Only rustfmt sees the skip. Keep later line numbers stable.
 impl FoldSumTask<'_> {
     /// Fold the cells of the task and return their part of the two sums of
     /// the next round: the folds of [`FoldTask::run`] and of
@@ -832,7 +832,7 @@ impl BaseFoldTask<'_> {
         fold_base_cells(low, high, &mut out, challenge, 0, low.len());
     }
 }
-#[cfg_attr(any(), rustfmt::skip)] #[cfg(any(test, target_feature = "avx2", not(all(feature = "prover", target_arch = "x86_64"))))] // Only rustfmt sees the skip. Keep later line numbers stable.
+#[cfg_attr(any(), rustfmt::skip)] #[cfg(any(test, not(all(feature = "prover", target_arch = "x86_64"))))] // Only rustfmt sees the skip. Keep later line numbers stable.
 /// The two sums of a round of a sum-check over a product `W f` of two
 /// tables of one length, for the pairs `start..end` of the top variable:
 /// `sum_c W_c f_c` over the lower half, and
@@ -916,7 +916,7 @@ pub fn pair_sums_base(weights: &Planes, values: &[u32], start: usize, end: usize
 mod rows;
 pub use rows::{row_sums, row_sums_base};
 
-#[cfg_attr(any(), rustfmt::skip)] #[cfg(any(test, target_feature = "avx2", not(all(feature = "prover", target_arch = "x86_64"))))] // Only rustfmt sees the skip. Keep later line numbers stable.
+#[cfg_attr(any(), rustfmt::skip)] #[cfg(any(test, not(all(feature = "prover", target_arch = "x86_64"))))] // Only rustfmt sees the skip. Keep later line numbers stable.
 /// `sum_c W_c f_c` over the live cells of two tables of one length.
 #[must_use]
 pub fn inner_product(weights: &Planes, values: &Planes) -> Ext6 {
@@ -980,19 +980,10 @@ pub mod neon;
 /// The kernels of this module over the words of a table at the level of the CPU, chosen when
 /// the program runs: in a build that holds the module, the entries of this module that it
 /// names are its functions.
-#[cfg(all(
-    feature = "prover",
-    target_arch = "x86_64",
-    not(target_feature = "avx2")
-))]
+#[cfg(all(feature = "prover", target_arch = "x86_64"))]
 #[allow(unsafe_code)] // Entry into kernels compiled for CPU features, after their detection.
 pub mod x86_rt;
-#[cfg(all(
-    not(test),
-    feature = "prover",
-    target_arch = "x86_64",
-    not(target_feature = "avx2")
-))]
+#[cfg(all(not(test), feature = "prover", target_arch = "x86_64"))]
 pub use x86_rt::{inner_product, pair_sums, scale_plane_slices};
 
 #[cfg(test)]

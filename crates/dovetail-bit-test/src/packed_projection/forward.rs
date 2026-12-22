@@ -78,6 +78,20 @@ impl PackedProjection {
                 live_cols.div_ceil(c.radix).min(next)
             };
             if level == 0 && source_tile > 0 {
+                #[cfg(all(target_arch = "aarch64", target_os = "macos", target_endian = "little"))]
+                if options.kernel == FirstLayerKernel::Auto {
+                    if let Some(prefix) = super::sme2::try_first_layer_sme2(
+                        c,
+                        source.words(),
+                        source.live_words(),
+                        next,
+                    ) {
+                        prefixes.push(prefix);
+                        remaining = next;
+                        live_cols = live_next;
+                        continue;
+                    }
+                }
                 let prefix = first_layer_parallel_prefix(
                     tile_rows,
                     source_tile,

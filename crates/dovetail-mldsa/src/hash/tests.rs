@@ -156,6 +156,13 @@ fn empty_context_chunk_sha3_schedule_at_boundaries() {
         Held, OddLong, OddOne, OddTwo, Portable, RegroupedOne, RegroupedTwo, SameOne, SameTwo,
     };
 
+    let forbidden = if dovetail_keccak::Sha3Token::detect().is_some() {
+        "DOVETAIL_REQUIRE_NO_SHA3"
+    } else {
+        "DOVETAIL_REQUIRE_AARCH64_SHA3"
+    };
+    assert!(std::env::var_os(forbidden).is_none(), "{forbidden} is set");
+
     let keys = [[0_u8; 64]; 17];
     let message = [0_u8; 400];
     let mut output = [[0_u8; 64]; 17];
@@ -172,8 +179,7 @@ fn empty_context_chunk_sha3_schedule_at_boundaries() {
         MU_CALLS.set(Some(Vec::new()));
         mu_empty_ctx_chunk(&keys, 0, &|i| &message[..lengths[i]], &mut output);
         let calls = MU_CALLS.take().unwrap();
-        if dovetail_keccak::Sha3Token::detect().is_some() {
-            assert!(std::env::var_os("DOVETAIL_REQUIRE_NO_SHA3").is_none());
+        if dovetail_keccak::Sha3Token::detect_unpinned().is_some() {
             assert_eq!(
                 calls,
                 [
@@ -192,7 +198,6 @@ fn empty_context_chunk_sha3_schedule_at_boundaries() {
             let costs = empty_context_schedule_costs(&lengths);
             assert_eq!(costs, (54 + cost, 48 + cost));
         } else {
-            assert!(std::env::var_os("DOVETAIL_REQUIRE_AARCH64_SHA3").is_none());
             assert_eq!(calls.len(), 0);
         }
     }

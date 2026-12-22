@@ -21,6 +21,7 @@ parallel = [
   "dep:rayon",
   "parallel-cpu",
   "akita-pcs/parallel",
+  "dovetail-keccak-gkr/lift-counts-parallel",
 ]
 
 [lints]

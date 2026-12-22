@@ -22,16 +22,6 @@ use jolt_field::{ExtField, One, Ring, Zero};
 #[cfg(feature = "parallel")]
 use rayon::prelude::*;
 
-/// Ones of one record row at the coefficients `first..256`.
-fn ones_from(row: &[u64], first: usize) -> u64 {
-    let word = first / 64;
-    let mut ones = u64::from((row[word] >> (first % 64)).count_ones());
-    for &w in &row[word + 1..] {
-        ones += u64::from(w.count_ones());
-    }
-    ones
-}
-
 /// Prover state of the filler term `sum_x Fill(x) b(x)`.
 ///
 /// The slice rounds contract, for each filler window, the count of ones of
@@ -55,11 +45,17 @@ impl<const N: usize> FillerProver<N> {
         windows: &'static [(usize, usize); N],
         cube: usize,
     ) -> Self {
+        let specs: [(usize, u32); N] =
+            core::array::from_fn(|k| (windows[k].1 / 64, (windows[k].1 % 64) as u32));
         let count = |slice: &[u64]| -> [u64; N] {
             let mut ones = [0_u64; N];
             for row in slice.as_chunks::<RECORD_WORDS>().0 {
-                for (total, &(_, payload)) in ones.iter_mut().zip(windows) {
-                    *total += ones_from(row, payload);
+                for (total, &(word, shift)) in ones.iter_mut().zip(&specs) {
+                    let mut sum = u64::from((row[word] >> shift).count_ones());
+                    for &w in &row[word + 1..] {
+                        sum += u64::from(w.count_ones());
+                    }
+                    *total += sum;
                 }
             }
             ones
@@ -243,21 +239,39 @@ impl ResidueTieProver {
         let per_rec_limbs: Vec<_> = per_rec.iter().map(limbs).collect();
 
         let slice_words = records * RECORD_WORDS;
-        let contract_slice =
-            |s_words: &[u64]| -> Ext2 { contract_residue_slice(s_words, &per_rec_limbs) };
         let mut slice_m = vec![Ext2::zero(); layout.cube_slices];
         let live_slices = layout.live_slices.min(words.len() / slice_words);
+        // Process up to 4 slices per task so each 64-record block of `per_rec_limbs`
+        // (6 KiB) stays L1D-resident and is reused across 4 slices (4x less L2/L3 read traffic).
+        #[allow(clippy::items_after_statements)]
+        const SLICE_GROUP: usize = 4;
+        let contract_group = |group_words: &[u64]| -> [Ext2; SLICE_GROUP] {
+            let count = group_words.len() / slice_words;
+            if count == SLICE_GROUP {
+                contract_residue_slices(group_words, slice_words, &per_rec_limbs)
+            } else {
+                let mut out = [Ext2::zero(); SLICE_GROUP];
+                for (slot, slice) in out.iter_mut().zip(group_words.chunks_exact(slice_words)) {
+                    [*slot] = contract_residue_slices(slice, slice_words, &per_rec_limbs);
+                }
+                out
+            }
+        };
         #[cfg(feature = "parallel")]
-        let live_vals: Vec<Ext2> = words[..live_slices * slice_words]
-            .par_chunks_exact(slice_words)
-            .map(contract_slice)
+        let groups: Vec<[Ext2; SLICE_GROUP]> = words[..live_slices * slice_words]
+            .par_chunks(SLICE_GROUP * slice_words)
+            .map(contract_group)
             .collect();
         #[cfg(not(feature = "parallel"))]
-        let live_vals: Vec<Ext2> = words[..live_slices * slice_words]
-            .chunks_exact(slice_words)
-            .map(contract_slice)
+        let groups: Vec<[Ext2; SLICE_GROUP]> = words[..live_slices * slice_words]
+            .chunks(SLICE_GROUP * slice_words)
+            .map(contract_group)
             .collect();
-        slice_m[..live_slices].copy_from_slice(&live_vals);
+        for (g, vals) in groups.into_iter().enumerate() {
+            let base = g * SLICE_GROUP;
+            let take = (live_slices - base).min(SLICE_GROUP);
+            slice_m[base..base + take].copy_from_slice(&vals[..take]);
+        }
 
         let mut slice_w = vec![Ext2::zero(); layout.cube_slices];
         slice_w[layout.v_res_slice()] = Ext2::one();
@@ -369,54 +383,80 @@ impl ResidueTieProver {
     }
 }
 
-/// Contract one live slice's bit words against `per_rec_limbs` (32-bit limbs of
-/// `R_u(i)` for `u in 0..6`) in 64-record `u64` blocks flushed into `u128`.
+/// Records per `u64` accumulation block of [`contract_residue_slices`].
+const RESIDUE_BLOCK_RECORDS: usize = 64;
+
+/// Contract `S` contiguous slices' bit words against `per_rec_limbs` (32-bit limbs
+/// of `R_u(i)` for `u in 0..6`) in 64-record `u64` blocks flushed into `u128`.
+/// All `S` slices consume one limb block before the next is read, so the 6 KiB
+/// block stays in L1D.
 ///
 /// Row 18 bound: each block accumulates at most `64 * 6 = 384` terms of at most
 /// `(2^23 - 1) * (2^32 - 1)`, so `blk[l] <= 384 * (2^23 - 1) * (2^32 - 1) < 0.75 * 2^64`
 /// (0.41 bits of headroom below `2^64`).
 /// Row 19 bound: up to `65_536 / 64 = 1_024` blocks meet in `tot[l] < 2^73.6`,
 /// and `tot[0] + (tot[1] << 32) < 2^106 < 2^128`.
+///
+/// # Panics
+///
+/// Panics if `words` holds fewer than `S` slices of `slice_words`, or if a slice
+/// holds fewer records than `per_rec_limbs`.
 #[must_use]
-pub fn contract_residue_slice(s_words: &[u64], per_rec_limbs: &[[[u32; 4]; DEGREE]]) -> Ext2 {
-    let mut tot = [0_u128; 4];
-    for (word_blk, limb_blk) in s_words
-        .chunks(64 * RECORD_WORDS)
-        .zip(per_rec_limbs.chunks(64))
-    {
-        let mut blk = [0_u64; 4];
-        for (rec_words, limbs) in word_blk.as_chunks::<RECORD_WORDS>().0.iter().zip(limb_blk) {
-            let w0 = rec_words[0];
-            let w1 = rec_words[1];
-            let w2 = rec_words[2];
-            if (w0 | w1 | (w2 & 0x3ff)) == 0 {
-                continue;
+pub fn contract_residue_slices<const S: usize>(
+    words: &[u64],
+    slice_words: usize,
+    per_rec_limbs: &[[[u32; 4]; DEGREE]],
+) -> [Ext2; S] {
+    let slices: [&[u64]; S] =
+        core::array::from_fn(|s| &words[s * slice_words..(s + 1) * slice_words]);
+    let mut totals = [[0_u128; 4]; S];
+    for (b, limb_blk) in per_rec_limbs.chunks(RESIDUE_BLOCK_RECORDS).enumerate() {
+        let start = b * RESIDUE_BLOCK_RECORDS * RECORD_WORDS;
+        let end = start + limb_blk.len() * RECORD_WORDS;
+        for (tot, slice) in totals.iter_mut().zip(slices) {
+            let blk = residue_block_sum(&slice[start..end], limb_blk);
+            for (tot, blk) in tot.iter_mut().zip(blk) {
+                *tot += u128::from(blk);
             }
-            let xs = [
-                w0 & 0x7f_ffff,
-                (w0 >> 23) & 0x7f_ffff,
-                ((w0 >> 46) | (w1 << 18)) & 0x7f_ffff,
-                (w1 >> 5) & 0x7f_ffff,
-                (w1 >> 28) & 0x7f_ffff,
-                ((w1 >> 51) | (w2 << 13)) & 0x7f_ffff,
-            ];
-            for u in 0..DEGREE {
-                let x = xs[u];
-                let l = &limbs[u];
-                blk[0] += x * u64::from(l[0]);
-                blk[1] += x * u64::from(l[1]);
-                blk[2] += x * u64::from(l[2]);
-                blk[3] += x * u64::from(l[3]);
-            }
-        }
-        for l in 0..4 {
-            tot[l] += u128::from(blk[l]);
         }
     }
-    Ext2::new(
-        Fp::from_u128(tot[0] + (tot[1] << 32)),
-        Fp::from_u128(tot[2] + (tot[3] << 32)),
-    )
+    totals.map(|tot| {
+        Ext2::new(
+            Fp::from_u128(tot[0] + (tot[1] << 32)),
+            Fp::from_u128(tot[2] + (tot[3] << 32)),
+        )
+    })
+}
+
+/// Sum the six 23-bit residues of up to 64 records against each of the four limbs.
+fn residue_block_sum(word_blk: &[u64], limb_blk: &[[[u32; 4]; DEGREE]]) -> [u64; 4] {
+    debug_assert!(limb_blk.len() <= RESIDUE_BLOCK_RECORDS);
+    let mut blk = [0_u64; 4];
+    for (rec_words, limbs) in word_blk.as_chunks::<RECORD_WORDS>().0.iter().zip(limb_blk) {
+        let w0 = rec_words[0];
+        let w1 = rec_words[1];
+        let w2 = rec_words[2];
+        if (w0 | w1 | (w2 & 0x3ff)) == 0 {
+            continue;
+        }
+        let xs = [
+            w0 & 0x7f_ffff,
+            (w0 >> 23) & 0x7f_ffff,
+            ((w0 >> 46) | (w1 << 18)) & 0x7f_ffff,
+            (w1 >> 5) & 0x7f_ffff,
+            (w1 >> 28) & 0x7f_ffff,
+            ((w1 >> 51) | (w2 << 13)) & 0x7f_ffff,
+        ];
+        for u in 0..DEGREE {
+            let x = xs[u];
+            let l = &limbs[u];
+            blk[0] += x * u64::from(l[0]);
+            blk[1] += x * u64::from(l[1]);
+            blk[2] += x * u64::from(l[2]);
+            blk[3] += x * u64::from(l[3]);
+        }
+    }
+    blk
 }
 
 const TRACE_TARGET: &str = "dovetail::protocol::bit_test_stage";

@@ -207,8 +207,10 @@ mod tests {
     use super::*;
 
     #[test]
-    #[ignore = "requires macOS BMOPA with 64-byte SVL and inactive SM and ZA on every worker"]
     fn bmopa_matches_scalar_for_partial_strips_and_word_ranges() {
+        if !crate::sme2::available_or_skip("Hamming distances") {
+            return;
+        }
         #[cfg(feature = "parallel")]
         for workers in [1, 2, 3] {
             let pool = rayon::ThreadPoolBuilder::new()
@@ -225,8 +227,7 @@ mod tests {
         let width = 2 * WORDS + 3;
         assert_eq!(
             crate::sme2::bmopa_workers(width.div_ceil(WORDS)),
-            Some(workers),
-            "BMOPA unavailable or worker count capped"
+            Some(workers)
         );
         if workers == 1 {
             check_width(33);

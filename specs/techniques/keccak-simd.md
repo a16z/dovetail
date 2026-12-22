@@ -43,6 +43,11 @@ requires AArch64 with SHA3. Unknown or unsupported values cause a panic
 in this crate's unit tests. Other builds with the feature fall back to
 automatic selection. Builds without the feature ignore the variable.
 
+A pinned backend also applies to the batched hashing and matrix expansion
+in `dovetail-mldsa`. The per-key verifier in `dovetail-mldsa-arith` ignores
+the variable where it has its own Keccak kernels: on AArch64 with SHA3 and
+on x86-64.
+
 ## Batching and threads
 
 Each lane processes a separate SHAKE256 stream. The backend creates

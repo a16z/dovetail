@@ -300,7 +300,7 @@ fn native_sumcheck_max_magnitude_witness_and_delayed_sum_bounds() {
     assert_prover_matches_reference("max-int-mag-8", recs_b, &own_keys, &owners_b, &wit_b, true);
 }
 
-#[cfg(all(target_arch = "x86_64", not(target_feature = "avx2")))]
+#[cfg(target_arch = "x86_64")]
 #[test]
 fn wide_round_kernels_at_every_supported_level_match_the_portable_forms() {
     use dovetail_mldsa_arith::extension::x86_rt::{at, Checked, Level};

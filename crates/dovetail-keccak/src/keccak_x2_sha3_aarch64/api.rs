@@ -35,6 +35,20 @@ impl Sha3Token {
         std::arch::is_aarch64_feature_detected!("sha3").then_some(Self(()))
     }
 
+    /// [`Self::detect`] for a caller that takes the two-state kernels in place
+    /// of [`crate::with_backend`]. `None` also when `DOVETAIL_KECCAK_BACKEND`
+    /// pins a backend, so that the pinned backend runs. Only the `test-hooks`
+    /// feature can pin one.
+    #[inline]
+    #[must_use]
+    pub fn detect_unpinned() -> Option<Self> {
+        #[cfg(feature = "test-hooks")]
+        if crate::pinned::backend().is_some() {
+            return None;
+        }
+        Self::detect()
+    }
+
     /// Apply `Keccak-f[1600]` to both sequential states of `states` with the
     /// two-state Armv8.4-A `SHA3` assembly permutation.
     #[inline]

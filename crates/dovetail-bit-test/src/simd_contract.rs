@@ -1,10 +1,12 @@
-//! Vectorized bit-slice contraction kernels (GFNI + AVX-512 on `x86_64`,
-//! NEON on aarch64, portable fallback otherwise).
+//! Vectorized bit-slice contraction kernels (GFNI + AVX-512 or AVX2 on
+//! `x86_64`, NEON on aarch64, portable fallback otherwise).
 //!
 //! Contracts packed 256-bit-per-record bit slices against record equality tables
 //! and binary-to-prime-lift chunk factors without exposing `unsafe` to callers.
 
 use crate::field::{E, F};
+#[cfg(target_arch = "x86_64")]
+use crate::x86_level::{gfni_kernels_support, Dispatch, X86Level};
 use jolt_field::{Ring as _, Zero};
 #[cfg(feature = "parallel")]
 use rayon::prelude::*;
@@ -144,9 +146,9 @@ pub fn contract_slices_groups_portable(
     Ok(chunks.into_iter().flatten().collect())
 }
 
-/// Vectorized multi-group bit-slice contraction (GFNI + AVX-512 on `x86_64`,
-/// NEON on little-endian aarch64, portable fallback otherwise). Slices not
-/// listed in `slice_indices` are never read.
+/// Vectorized multi-group bit-slice contraction (GFNI + AVX-512 or AVX2 on
+/// `x86_64`, NEON on little-endian aarch64, portable fallback otherwise).
+/// Slices not listed in `slice_indices` are never read.
 pub fn contract_slices_groups(
     words: &[u64],
     records: usize,
@@ -174,11 +176,20 @@ pub fn contract_slices_groups(
         }
     }
     #[cfg(target_arch = "x86_64")]
-    if x86_available() {
-        // SAFETY: target features checked by `x86_available()`, all slice and weight lengths validated above.
-        return Ok(unsafe {
-            x86::contract_slices_groups(words, records, slice_indices, group_weights)
-        });
+    match X86_DISPATCH.level() {
+        X86Level::Avx512 => {
+            // SAFETY: target features checked by `X86_DISPATCH.level()`, slice/weight lengths validated.
+            return Ok(unsafe {
+                x86::contract_slices_groups(words, records, slice_indices, group_weights)
+            });
+        }
+        X86Level::Avx2 => {
+            // SAFETY: AVX2 checked by `X86_DISPATCH.level()`, slice/weight lengths validated.
+            return Ok(unsafe {
+                avx2::contract_slices_groups(words, records, slice_indices, group_weights)
+            });
+        }
+        X86Level::Portable => {}
     }
     #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
     if aarch64_available() {
@@ -292,9 +303,9 @@ pub fn contract_slices_bridge_portable(
     Ok(out)
 }
 
-/// Vectorized binary-to-prime-lift bit-slice contraction (GFNI + AVX-512 on `x86_64`,
-/// NEON on aarch64, portable fallback otherwise). Slices not listed in
-/// `slice_indices` are never read.
+/// Vectorized binary-to-prime-lift bit-slice contraction (GFNI + AVX-512 or
+/// AVX2 on `x86_64`, NEON on aarch64, portable fallback otherwise). Slices not
+/// listed in `slice_indices` are never read.
 pub fn contract_slices_bridge(
     words: &[u64],
     records: usize,
@@ -322,9 +333,20 @@ pub fn contract_slices_bridge(
         }
     }
     #[cfg(target_arch = "x86_64")]
-    if x86_available() {
-        // SAFETY: target features checked by `x86_available()`, all slice and factor lengths validated above.
-        return Ok(unsafe { x86::contract_slices_bridge(words, records, slice_indices, e1, e2) });
+    match X86_DISPATCH.level() {
+        X86Level::Avx512 => {
+            // SAFETY: target features checked by `X86_DISPATCH.level()`, slice/factor lengths validated.
+            return Ok(unsafe {
+                x86::contract_slices_bridge(words, records, slice_indices, e1, e2)
+            });
+        }
+        X86Level::Avx2 => {
+            // SAFETY: AVX2 checked by `X86_DISPATCH.level()`, slice/factor lengths validated.
+            return Ok(unsafe {
+                avx2::contract_slices_bridge(words, records, slice_indices, e1, e2)
+            });
+        }
+        X86Level::Portable => {}
     }
     #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
     if aarch64_available() {
@@ -398,16 +420,28 @@ pub fn contract_slices_groups_and_bridge(
         return Ok((vec![Vec::new(); slice_indices.len()], bridge));
     }
     #[cfg(target_arch = "x86_64")]
-    if x86_available() {
-        let groups =
-            // SAFETY: x86_available checks AVX-512F (implies AVX2), VL, BW,
-            // VBMI and GFNI. The caller checks octets and slice ends. Safe
-            // indexing builds eight-word rows. Each byte selects one of 256
-            // pairs for unaligned adds into disjoint 64-pair spans.
-            unsafe { x86::contract_slices_groups(words, records, slice_indices, group_weights) };
-        // SAFETY: same validated inputs and feature check.
-        let bridge = unsafe { x86::contract_slices_bridge(words, records, slice_indices, e1, e2) };
-        return Ok((groups, bridge));
+    match X86_DISPATCH.level() {
+        X86Level::Avx512 => {
+            // SAFETY: AVX-512F/VL/BW/VBMI/GFNI checked by `X86_DISPATCH.level()`, inputs validated.
+            let groups = unsafe {
+                x86::contract_slices_groups(words, records, slice_indices, group_weights)
+            };
+            // SAFETY: same validated inputs and feature check.
+            let bridge =
+                unsafe { x86::contract_slices_bridge(words, records, slice_indices, e1, e2) };
+            return Ok((groups, bridge));
+        }
+        X86Level::Avx2 => {
+            // SAFETY: AVX2 checked by `X86_DISPATCH.level()`, inputs validated.
+            let groups = unsafe {
+                avx2::contract_slices_groups(words, records, slice_indices, group_weights)
+            };
+            // SAFETY: same validated inputs and feature check.
+            let bridge =
+                unsafe { avx2::contract_slices_bridge(words, records, slice_indices, e1, e2) };
+            return Ok((groups, bridge));
+        }
+        X86Level::Portable => {}
     }
     #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
     if aarch64_available() {
@@ -428,9 +462,8 @@ pub fn contract_slices_groups_and_bridge(
 }
 
 #[cfg(target_arch = "x86_64")]
-fn x86_available() -> bool {
-    crate::simd_materialize::available() && std::arch::is_x86_feature_detected!("avx512vl")
-}
+pub(crate) static X86_DISPATCH: Dispatch =
+    Dispatch::new("DOVETAIL_BIT_TEST_CONTRACT", gfni_kernels_support);
 
 #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
 fn aarch64_available() -> bool {
@@ -581,6 +614,9 @@ mod x86 {
         for group in 0..16_usize {
             let off = 4 * group;
             let q = u32::from_le(masks_ptr.add(off).cast::<u32>().read_unaligned());
+            if q == 0 {
+                continue;
+            }
             let m0 = (q & 0xff) as usize;
             let m1 = ((q >> 8) & 0xff) as usize;
             let m2 = ((q >> 16) & 0xff) as usize;
@@ -619,6 +655,9 @@ mod x86 {
         for group in 0..16_usize {
             let off = 4 * group;
             let q = u32::from_le(masks_ptr.add(off).cast::<u32>().read_unaligned());
+            if q == 0 {
+                continue;
+            }
             let m0 = (q & 0xff) as usize;
             let m1 = ((q >> 8) & 0xff) as usize;
             let m2 = ((q >> 16) & 0xff) as usize;
@@ -861,8 +900,9 @@ mod x86 {
         e2: &[E],
     ) -> Vec<E> {
         let slice_words = records * SLICE_RECORD_WORDS;
-        // SAFETY: both callers check AVX-512F via x86_available. The loop caps
-        // chunks at eight, so unaligned four-pair writes fit 256 pairs.
+        // SAFETY: both callers run only at `X86Level::Avx512`, which includes
+        // AVX-512F. The loop caps chunks at eight, so unaligned four-pair
+        // writes fit 256 pairs.
         let e2_luts = unsafe { build_e2_luts_avx512(e2) };
         let run = |&slice_idx: &usize| -> E {
             let rows = &words[slice_idx * slice_words..(slice_idx + 1) * slice_words];
@@ -876,6 +916,10 @@ mod x86 {
         out
     }
 }
+
+#[cfg(target_arch = "x86_64")]
+#[allow(unsafe_code)]
+pub(crate) mod avx2;
 
 #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
 #[allow(unsafe_code)]

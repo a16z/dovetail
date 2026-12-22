@@ -96,6 +96,8 @@ fn round_trip_with(log_n: usize, zero_top: bool, evaluate: fn(&PackedBits, &[E])
 
 #[test]
 fn forward_projection_matches_both_tile_shapes() {
+    #[cfg(all(target_arch = "aarch64", target_os = "macos"))]
+    crate::sme2::available_or_skip("forward projection");
     let shape = forward_tile_shape();
     let sha3 = crate::simd_projection::sha3_available();
     let avx512 = crate::simd_projection::avx512_available();
@@ -116,46 +118,52 @@ fn forward_projection_matches_both_tile_shapes() {
             assert_eq!(backend, "neon-grid-one-popcount");
         }
     }
+    // Named kernels never enter SME2, so they check the SME2 projection as
+    // well as each other.
+    let kernels: Vec<_> = [
+        FirstLayerKernel::Baseline,
+        FirstLayerKernel::Sha3,
+        FirstLayerKernel::Avx2,
+        FirstLayerKernel::Avx512,
+        FirstLayerKernel::Avx512Vl,
+    ]
+    .into_iter()
+    .filter(|kernel| kernel.available())
+    .collect();
     for (log_n, zero_top) in [(8, false), (12, false), (15, true), (20, false)] {
         let parameters = Parameters::new(log_n).unwrap();
         let projection = sample(&parameters, [13; 32]).unwrap();
         let bits = random_bits(1 << log_n, 41 + log_n as u64, zero_top);
-        let via_forward = forward(&projection, &bits).unwrap();
-        let tile_2x2 = projection
-            .forward_packed_streamed_with_options(
-                &bits,
-                2,
-                2,
-                FirstLayerOptions {
-                    kernel: FirstLayerKernel::Auto,
-                    source_block_bytes: 65_536,
-                },
-            )
-            .unwrap();
-        let tile_4x4 = projection
-            .forward_packed_streamed_with_options(
-                &bits,
-                4,
-                4,
-                FirstLayerOptions {
-                    kernel: FirstLayerKernel::Auto,
-                    source_block_bytes: 262_144,
-                },
-            )
-            .unwrap();
-        assert_eq!(via_forward.outputs, tile_2x2.outputs, "log_n {log_n}");
-        assert_eq!(via_forward.outputs, tile_4x4.outputs, "log_n {log_n}");
-        assert_eq!(via_forward.prefixes.len(), tile_2x2.prefixes.len());
-        assert_eq!(via_forward.prefixes.len(), tile_4x4.prefixes.len());
-        for (level, ((p_fwd, p_2), p_4)) in via_forward
-            .prefixes
-            .iter()
-            .zip(&tile_2x2.prefixes)
-            .zip(&tile_4x4.prefixes)
-            .enumerate()
-        {
-            assert_eq!(p_fwd, p_2, "log_n {log_n} level {level} (2x2)");
-            assert_eq!(p_fwd, p_4, "log_n {log_n} level {level} (4x4)");
+        let run = || forward(&projection, &bits).unwrap();
+        let defaults = [
+            ("default", run()),
+            #[cfg(all(target_arch = "aarch64", target_os = "macos"))]
+            (
+                "default without SME2",
+                crate::sme2::with_worker_limit(0, run),
+            ),
+            #[cfg(all(target_arch = "aarch64", target_os = "macos"))]
+            ("default with SME2", crate::sme2::with_worker_limit(3, run)),
+        ];
+        for &kernel in &kernels {
+            for (tile, source_block_bytes) in [(2, 65_536), (4, 262_144)] {
+                let options = FirstLayerOptions {
+                    kernel,
+                    source_block_bytes,
+                };
+                let named = projection
+                    .forward_packed_streamed_with_options(&bits, tile, tile, options)
+                    .unwrap();
+                for (name, default) in &defaults {
+                    let case = format!("{name}, {kernel:?} {tile}x{tile}, log_n {log_n}");
+                    assert_eq!(default.outputs, named.outputs, "{case}");
+                    assert_eq!(default.prefixes.len(), named.prefixes.len(), "{case}");
+                    for (level, (a, b)) in default.prefixes.iter().zip(&named.prefixes).enumerate()
+                    {
+                        assert_eq!(a, b, "{case}, level {level}");
+                    }
+                }
+            }
         }
     }
 }
@@ -415,6 +423,8 @@ fn pair_distances_and_popcounts_match_scalar_across_multiple_tasks() {
         }
     }
 
+    #[cfg(all(target_arch = "aarch64", target_os = "macos"))]
+    let sme2 = crate::sme2::available_or_skip("pair distances across tasks");
     let check_once = |label: &str| {
         let check = || {
             let (pairs, pops) = pair_distances_and_popcounts(&bits, words_per_slice, &list);
@@ -422,11 +432,12 @@ fn pair_distances_and_popcounts_match_scalar_across_multiple_tasks() {
             assert_eq!(pairs, exp_pairs, "pair distance mismatch ({label})");
         };
         // Force the tiled reduction, then allow up to three BMOPA workers.
-        // The second run also uses the tiled path if BMOPA is unavailable.
         #[cfg(all(target_arch = "aarch64", target_os = "macos"))]
         {
             crate::sme2::with_worker_limit(0, check);
-            crate::sme2::with_worker_limit(3, check);
+            if sme2 {
+                crate::sme2::with_worker_limit(3, check);
+            }
         }
         #[cfg(not(all(target_arch = "aarch64", target_os = "macos")))]
         check();

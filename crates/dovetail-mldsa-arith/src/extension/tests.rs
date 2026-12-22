@@ -465,6 +465,28 @@ fn combine_two_records_matches_element_arithmetic() {
 }
 
 #[test]
+fn scale_plane_slices_refuses_a_short_plane_before_any_write() {
+    const LEN: usize = 256;
+    let planes = [[7_u32; LEN]; 2 * DEGREE];
+    for short in 0..2 * DEGREE {
+        for cut in [1, 8, LEN] {
+            let len = |plane: usize| if plane == short { LEN - cut } else { LEN };
+            let src: [&[u32]; DEGREE] = core::array::from_fn(|k| &planes[k][..len(k)]);
+            let mut dst = [[Q; LEN]; DEGREE];
+            let mut index = DEGREE..;
+            let mut out = dst
+                .each_mut()
+                .map(|plane| &mut plane[..len(index.next().expect("a plane"))]);
+            let run = std::panic::AssertUnwindSafe(|| {
+                scale_plane_slices(&src, Ext6::ONE, &mut out);
+            });
+            assert!(std::panic::catch_unwind(run).is_err(), "plane {short}");
+            assert_eq!(dst, [[Q; LEN]; DEGREE], "plane {short} without {cut} words");
+        }
+    }
+}
+
+#[test]
 #[allow(
     clippy::needless_range_loop,
     reason = "the loop is written over the index"

@@ -329,6 +329,10 @@ mod aarch64_counts {
     }
 
     pub(super) fn fill_rows(bits: &[u64], row_words: usize, masks: &[u64], counts: &mut [u32]) {
+        #[cfg(all(target_os = "macos", target_endian = "little"))]
+        if dovetail_keccak_gkr::sme2_counts::try_fill_rows_128(bits, row_words, masks, counts) {
+            return;
+        }
         fill_rows_with_stride(bits, row_words, masks, counts, LIFT_TERMS);
     }
 
@@ -368,16 +372,7 @@ mod aarch64_counts {
         }
     }
 }
-#[cfg(not(all(
-    target_arch = "x86_64",
-    not(any(target_feature = "popcnt", target_feature = "avx512vpopcntdq")),
-    not(all(
-        target_feature = "avx512f",
-        target_feature = "avx512bw",
-        target_feature = "vpclmulqdq",
-        target_feature = "gfni"
-    ))
-)))]
+#[cfg(not(target_arch = "x86_64"))]
 fn fill_row_counts(bits: &[u64], row_words: usize, masks: &[u64], counts: &mut [u32]) {
     #[cfg(target_arch = "aarch64")]
     aarch64_counts::fill_rows(bits, row_words, masks, counts);
@@ -577,29 +572,11 @@ impl ProverTables {
     }
 }
 
-// The row counts of an `x86_64` build that enables no population count at compile time: the
-// kernels are chosen when the program runs, and the name of the fill above is theirs.
-#[cfg(all(
-    target_arch = "x86_64",
-    not(any(target_feature = "popcnt", target_feature = "avx512vpopcntdq")),
-    not(all(
-        target_feature = "avx512f",
-        target_feature = "avx512bw",
-        target_feature = "vpclmulqdq",
-        target_feature = "gfni"
-    ))
-))]
+// The row counts on x86_64 choose the best supported runtime SIMD kernel (including under
+// compile-time `+avx2`/`+avx512` builds so native builds never fall back to scalar).
+#[cfg(target_arch = "x86_64")]
 mod x86_counts;
-#[cfg(all(
-    target_arch = "x86_64",
-    not(any(target_feature = "popcnt", target_feature = "avx512vpopcntdq")),
-    not(all(
-        target_feature = "avx512f",
-        target_feature = "avx512bw",
-        target_feature = "vpclmulqdq",
-        target_feature = "gfni"
-    ))
-))]
+#[cfg(target_arch = "x86_64")]
 use x86_counts::fill_rows as fill_row_counts;
 
 #[cfg(all(test, target_arch = "aarch64"))]
@@ -701,6 +678,61 @@ mod aarch64_kernel_tests {
                             "mismatch pattern={name} row_words={row_words} num_rows={num_rows} num_masks={num_masks}"
                         );
                     }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn aarch64_fill_rows_matches_portable_and_exercises_sme2() {
+        #[cfg(all(target_os = "macos", target_endian = "little"))]
+        let sme2 = {
+            use std::io::Write as _;
+            let available = dovetail_keccak_gkr::sme2_counts::available();
+            match std::env::var("DOVETAIL_REQUIRE_SME2").as_deref() {
+                Ok("1") => assert!(available, "SME2 BMOPA unavailable or disabled"),
+                Ok("0") | Err(std::env::VarError::NotPresent) => {}
+                _ => panic!("DOVETAIL_REQUIRE_SME2 must be 0, 1 or unset"),
+            }
+            if !available {
+                // libtest hides `eprintln!` output of tests that pass.
+                writeln!(
+                    std::io::stderr(),
+                    "skipped SME2 lift counts: unavailable or disabled"
+                )
+                .unwrap();
+            }
+            available
+        };
+        let mut state = 0x7f4a_7c15_9e37_79b9_u64;
+        for &row_words in &[1, 63, 64, 511, 512, 513] {
+            let masks: Vec<u64> = (0..LIFT_TERMS * row_words)
+                .map(|_| next_u64(&mut state))
+                .collect();
+            for &num_rows in &[0, 1, 3, 4, 5, 15, 16, 17] {
+                let bits: Vec<u64> = (0..num_rows * row_words)
+                    .map(|_| next_u64(&mut state))
+                    .collect();
+                let expected = portable_fill(&bits, row_words, &masks, LIFT_TERMS);
+                let mut got = vec![u32::MAX; num_rows * LIFT_TERMS];
+                aarch64_counts::fill_rows(&bits, row_words, &masks, &mut got);
+                assert_eq!(
+                    got, expected,
+                    "fill_rows mismatch row_words={row_words} num_rows={num_rows}"
+                );
+                #[cfg(all(target_os = "macos", target_endian = "little"))]
+                if num_rows >= 4 && sme2 {
+                    let mut sme_got = vec![u32::MAX; num_rows * LIFT_TERMS];
+                    assert!(
+                        dovetail_keccak_gkr::sme2_counts::try_fill_rows_128(
+                            &bits,
+                            row_words,
+                            &masks,
+                            &mut sme_got
+                        ),
+                        "SME2 should handle row_words={row_words} num_rows={num_rows}"
+                    );
+                    assert_eq!(sme_got, expected);
                 }
             }
         }

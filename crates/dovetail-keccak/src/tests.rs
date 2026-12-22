@@ -14,17 +14,30 @@ use shake::Shake256;
 #[cfg(feature = "test-hooks")]
 #[test]
 fn unknown_backend_uses_auto_detection() {
-    assert_eq!(backend_override("nonsense", false), None);
-    assert_eq!(backend_override("auto", true), None);
+    assert_eq!(pinned::parse("nonsense", false), None);
+    assert_eq!(pinned::parse("auto", true), None);
     #[cfg(target_arch = "x86_64")]
-    assert_eq!(backend_override("hybrid", false), None);
+    assert_eq!(pinned::parse("hybrid", false), None);
 }
 
 #[cfg(feature = "test-hooks")]
 #[test]
 #[should_panic(expected = "DOVETAIL_KECCAK_BACKEND=nonsense")]
 fn unknown_backend_panics_in_tests() {
-    let _ = backend_override("nonsense", true);
+    let _ = pinned::parse("nonsense", true);
+}
+
+/// The variable of this process decides which half of the rule the test sees:
+/// the suite runs once with a pinned backend and once without.
+#[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+#[test]
+fn a_pinned_backend_withholds_the_two_state_kernels() {
+    let pinned = cfg!(feature = "test-hooks")
+        && std::env::var("DOVETAIL_KECCAK_BACKEND").is_ok_and(|name| name != "auto");
+    assert_eq!(
+        Sha3Token::detect_unpinned().is_some(),
+        Sha3Token::detect().is_some() && !pinned
+    );
 }
 
 #[test]

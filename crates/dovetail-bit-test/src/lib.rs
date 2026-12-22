@@ -6,6 +6,9 @@
 #![allow(clippy::inline_always)]
 
 pub mod aes_expand;
+#[cfg(target_arch = "x86_64")]
+#[allow(unsafe_code)]
+pub(crate) mod avx2_popcount;
 pub mod engine;
 pub mod extension_kernels;
 pub mod field;
@@ -32,3 +35,5 @@ pub mod simd_projection;
 pub(crate) mod sme2;
 #[allow(unsafe_code)]
 pub(crate) mod verifier_lookup;
+#[cfg(target_arch = "x86_64")]
+pub(crate) mod x86_level;
