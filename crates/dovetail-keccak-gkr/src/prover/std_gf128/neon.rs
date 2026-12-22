@@ -3,19 +3,15 @@
     clippy::large_stack_arrays,
     clippy::needless_range_loop
 )]
-#[cfg(target_feature = "aes")]
 use core::arch::aarch64::{uint64x2_t, vgetq_lane_u64, vzip1q_u64, vzip2q_u64};
 use core::arch::aarch64::{vdupq_n_u64, veor3q_u64, veorq_u64, vld1q_u64, vld2q_u64, vst1q_u64};
 
-#[cfg(target_feature = "aes")]
 use crate::kernels::neon::{mul_hi, mul_lo};
 use crate::kernels::{GROUP, GROUPS_PER_BLOCK};
-#[cfg(target_feature = "aes")]
 use crate::primitives::field::{Unreduced, F};
 
 use super::{Element, ROW_BITS};
 
-#[cfg(target_feature = "aes")]
 const GF128_POLY: u64 = 0x87; // x^7 + x^2 + x + 1
 
 /// Fold one row of a block, all four groups, by lookups in the sixteen byte tables, with
@@ -134,9 +130,9 @@ pub(super) unsafe fn fold_keccak_row_groups_neon(
 /// Elements `j` and `j + 1`, a register per plane.
 ///
 /// # Safety
-/// The target must enable NEON, and both planes must hold `j + 2` words.
-#[cfg(target_feature = "aes")]
-#[inline(always)]
+/// The CPU must support AES/PMULL, and both planes must hold `j + 2` words.
+#[target_feature(enable = "aes")]
+#[inline]
 unsafe fn load_pair(slices: (&[u64], &[u64]), j: usize) -> [uint64x2_t; 2] {
     // SAFETY: the caller bounds `j + 2` by both planes; the loads need `u64` alignment only.
     unsafe {
@@ -147,82 +143,61 @@ unsafe fn load_pair(slices: (&[u64], &[u64]), j: usize) -> [uint64x2_t; 2] {
     }
 }
 
-/// # Safety
-/// The target must enable NEON.
-#[cfg(target_feature = "aes")]
-#[inline(always)]
-unsafe fn xor2(a: &[uint64x2_t; 2], b: &[uint64x2_t; 2]) -> [uint64x2_t; 2] {
-    // SAFETY: the caller provides NEON; no memory is read.
-    unsafe { [veorq_u64(a[0], b[0]), veorq_u64(a[1], b[1])] }
+#[target_feature(enable = "aes")]
+#[inline]
+fn xor2(a: &[uint64x2_t; 2], b: &[uint64x2_t; 2]) -> [uint64x2_t; 2] {
+    [veorq_u64(a[0], b[0]), veorq_u64(a[1], b[1])]
 }
 
 /// The products of two pairs of elements, per element as `[low, middle, high]` 128-bit terms at
 /// words 0, 1 and 2.
-///
-/// # Safety
-/// The CPU must support AES/PMULL.
-#[cfg(target_feature = "aes")]
-#[inline(always)]
-unsafe fn karatsuba(a: &[uint64x2_t; 2], b: &[uint64x2_t; 2]) -> [[uint64x2_t; 3]; 2] {
-    // SAFETY: the caller provides AES/PMULL; no memory is read.
-    unsafe {
-        let sa = veorq_u64(a[0], a[1]);
-        let sb = veorq_u64(b[0], b[1]);
-        let lo = [mul_lo(a[0], b[0]), mul_hi(a[0], b[0])];
-        let hi = [mul_lo(a[1], b[1]), mul_hi(a[1], b[1])];
-        let cross = [mul_lo(sa, sb), mul_hi(sa, sb)];
-        [
-            [lo[0], veorq_u64(cross[0], veorq_u64(lo[0], hi[0])), hi[0]],
-            [lo[1], veorq_u64(cross[1], veorq_u64(lo[1], hi[1])), hi[1]],
-        ]
-    }
+#[target_feature(enable = "aes")]
+#[inline]
+fn karatsuba(a: &[uint64x2_t; 2], b: &[uint64x2_t; 2]) -> [[uint64x2_t; 3]; 2] {
+    let sa = veorq_u64(a[0], a[1]);
+    let sb = veorq_u64(b[0], b[1]);
+    let lo = [mul_lo(a[0], b[0]), mul_hi(a[0], b[0])];
+    let hi = [mul_lo(a[1], b[1]), mul_hi(a[1], b[1])];
+    let cross = [mul_lo(sa, sb), mul_hi(sa, sb)];
+    [
+        [lo[0], veorq_u64(cross[0], veorq_u64(lo[0], hi[0])), hi[0]],
+        [lo[1], veorq_u64(cross[1], veorq_u64(lo[1], hi[1])), hi[1]],
+    ]
 }
 
 /// The four words of two products, a register per word.
-///
-/// # Safety
-/// The target must enable NEON.
-#[cfg(target_feature = "aes")]
-#[inline(always)]
-unsafe fn karatsuba_words(sums: &[[uint64x2_t; 3]; 2]) -> [uint64x2_t; 4] {
-    // SAFETY: the caller provides NEON; no memory is read.
-    unsafe {
-        let w0 = vzip1q_u64(sums[0][0], sums[1][0]);
-        let w1 = veorq_u64(
-            vzip1q_u64(sums[0][1], sums[1][1]),
-            vzip2q_u64(sums[0][0], sums[1][0]),
-        );
-        let w2 = veorq_u64(
-            vzip1q_u64(sums[0][2], sums[1][2]),
-            vzip2q_u64(sums[0][1], sums[1][1]),
-        );
-        let w3 = vzip2q_u64(sums[0][2], sums[1][2]);
-        [w0, w1, w2, w3]
-    }
+#[target_feature(enable = "aes")]
+#[inline]
+fn karatsuba_words(sums: &[[uint64x2_t; 3]; 2]) -> [uint64x2_t; 4] {
+    let w0 = vzip1q_u64(sums[0][0], sums[1][0]);
+    let w1 = veorq_u64(
+        vzip1q_u64(sums[0][1], sums[1][1]),
+        vzip2q_u64(sums[0][0], sums[1][0]),
+    );
+    let w2 = veorq_u64(
+        vzip1q_u64(sums[0][2], sums[1][2]),
+        vzip2q_u64(sums[0][1], sums[1][1]),
+    );
+    let w3 = vzip2q_u64(sums[0][2], sums[1][2]);
+    [w0, w1, w2, w3]
 }
 
 /// Reduce two 256-bit carry-less products modulo `x^128 + x^7 + x^2 + x + 1`
 /// using 4 `pmull` instructions against `0x87` (2 `pmull`/element).
-///
-/// # Safety
-/// The CPU must support AES/PMULL.
-#[cfg(target_feature = "aes")]
-#[inline(always)]
-unsafe fn reduce_gf128_pmull(w: [uint64x2_t; 4], poly: uint64x2_t) -> [uint64x2_t; 2] {
-    // SAFETY: the caller provides AES/PMULL; no memory is read.
-    unsafe {
-        let [w0, w1, h0, h1] = w;
-        let t1_lo = mul_lo(h1, poly);
-        let t1_hi = mul_hi(h1, poly);
-        let w1_p = veorq_u64(w1, vzip1q_u64(t1_lo, t1_hi));
-        let h0_p = veorq_u64(h0, vzip2q_u64(t1_lo, t1_hi));
-        let t0_lo = mul_lo(h0_p, poly);
-        let t0_hi = mul_hi(h0_p, poly);
-        [
-            veorq_u64(w0, vzip1q_u64(t0_lo, t0_hi)),
-            veorq_u64(w1_p, vzip2q_u64(t0_lo, t0_hi)),
-        ]
-    }
+#[target_feature(enable = "aes")]
+#[inline]
+fn reduce_gf128_pmull(w: [uint64x2_t; 4], poly: uint64x2_t) -> [uint64x2_t; 2] {
+    let [w0, w1, h0, h1] = w;
+    let t1_lo = mul_lo(h1, poly);
+    let t1_hi = mul_hi(h1, poly);
+    let w1_p = veorq_u64(w1, vzip1q_u64(t1_lo, t1_hi));
+    let h0_p = veorq_u64(h0, vzip2q_u64(t1_lo, t1_hi));
+    let t0_lo = mul_lo(h0_p, poly);
+    let t0_hi = mul_hi(h0_p, poly);
+    [
+        veorq_u64(w0, vzip1q_u64(t0_lo, t0_hi)),
+        veorq_u64(w1_p, vzip2q_u64(t0_lo, t0_hi)),
+    ]
 }
 
 /// `dst[j] = lo[j] + rho * (lo[j] + hi[j])` for `j < len`.
@@ -230,7 +205,7 @@ unsafe fn reduce_gf128_pmull(w: [uint64x2_t; 4], poly: uint64x2_t) -> [uint64x2_
 /// # Safety
 /// The CPU must support AES/PMULL. `len` must be even and at most the length of each of the
 /// six planes. No pointer needs more than `u64` alignment.
-#[cfg(target_feature = "aes")]
+#[target_feature(enable = "aes")]
 #[inline]
 pub(super) unsafe fn fold_row_planes_pmull(
     dst: (&mut [u64], &mut [u64]),
@@ -257,22 +232,16 @@ pub(super) unsafe fn fold_row_planes_pmull(
 }
 
 /// Add a sum of `[low, middle, high]` terms to `dst`.
-///
-/// # Safety
-/// The target must enable NEON.
-#[cfg(target_feature = "aes")]
-#[inline(always)]
-unsafe fn finish_unreduced(dst: &mut Unreduced, acc: &[uint64x2_t; 3]) {
-    // SAFETY: the caller provides NEON; no memory is read.
-    unsafe {
-        let w0 = vgetq_lane_u64::<0>(acc[0]);
-        let w1 = vgetq_lane_u64::<1>(acc[0]) ^ vgetq_lane_u64::<0>(acc[1]);
-        let w2 = vgetq_lane_u64::<1>(acc[1]) ^ vgetq_lane_u64::<0>(acc[2]);
-        let w3 = vgetq_lane_u64::<1>(acc[2]);
-        let lo = u128::from(w0) | (u128::from(w1) << 64);
-        let hi = u128::from(w2) | (u128::from(w3) << 64);
-        *dst ^= Unreduced::from_limbs([lo, hi]);
-    }
+#[target_feature(enable = "aes")]
+#[inline]
+fn finish_unreduced(dst: &mut Unreduced, acc: &[uint64x2_t; 3]) {
+    let w0 = vgetq_lane_u64::<0>(acc[0]);
+    let w1 = vgetq_lane_u64::<1>(acc[0]) ^ vgetq_lane_u64::<0>(acc[1]);
+    let w2 = vgetq_lane_u64::<1>(acc[1]) ^ vgetq_lane_u64::<0>(acc[2]);
+    let w3 = vgetq_lane_u64::<1>(acc[2]);
+    let lo = u128::from(w0) | (u128::from(w1) << 64);
+    let hi = u128::from(w2) | (u128::from(w3) << 64);
+    *dst ^= Unreduced::from_limbs([lo, hi]);
 }
 
 /// The sums of [`super::chi_lane_dots`].
@@ -280,8 +249,8 @@ unsafe fn finish_unreduced(dst: &mut Unreduced, acc: &[uint64x2_t; 3]) {
 /// # Safety
 /// The CPU must support AES/PMULL. `width` must be even and at most the length of each of the
 /// twelve planes. No pointer needs more than `u64` alignment.
-#[cfg(target_feature = "aes")]
 #[allow(clippy::too_many_arguments)]
+#[target_feature(enable = "aes")]
 #[inline]
 pub(super) unsafe fn chi_lane_dots_pmull(
     zero: &mut Unreduced,

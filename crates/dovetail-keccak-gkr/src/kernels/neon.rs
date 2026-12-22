@@ -230,9 +230,9 @@ pub fn embed_extend(words: &[u64; BLOCK_WORDS], out: &mut [u32; MIXED_PADDED]) {
 /// operand over on its own.
 #[target_feature(enable = "aes")]
 #[inline]
-pub(crate) unsafe fn mul_lo(a: uint64x2_t, b: uint64x2_t) -> uint64x2_t {
+pub(crate) fn mul_lo(a: uint64x2_t, b: uint64x2_t) -> uint64x2_t {
     let out;
-    // SAFETY: Caller guarantees AES/PMULL is enabled; the assembly uses only its value
+    // SAFETY: this function enables AES/PMULL; the assembly uses only its value
     // operands and declared vector output, with no memory or stack access.
     unsafe {
         core::arch::asm!(
@@ -246,9 +246,9 @@ pub(crate) unsafe fn mul_lo(a: uint64x2_t, b: uint64x2_t) -> uint64x2_t {
 
 #[target_feature(enable = "aes")]
 #[inline]
-pub(crate) unsafe fn mul_hi(a: uint64x2_t, b: uint64x2_t) -> uint64x2_t {
+pub(crate) fn mul_hi(a: uint64x2_t, b: uint64x2_t) -> uint64x2_t {
     let out;
-    // SAFETY: Caller guarantees AES/PMULL is enabled; the assembly uses only its value
+    // SAFETY: this function enables AES/PMULL; the assembly uses only its value
     // operands and declared vector output, with no memory or stack access.
     unsafe {
         core::arch::asm!(

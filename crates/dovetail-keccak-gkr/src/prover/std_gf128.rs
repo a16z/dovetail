@@ -156,10 +156,10 @@ pub(super) fn fold_row_planes(
             && hi.0.len() >= len
             && hi.1.len() >= len
     );
-    #[cfg(all(aarch64_neon_le, target_feature = "aes"))]
-    if len.is_multiple_of(2) {
-        // SAFETY: AES/PMULL is enabled at compile time, `len` is even and the assertion above
-        // bounds it by every slice.
+    #[cfg(aarch64_neon_le)]
+    if len.is_multiple_of(2) && std::arch::is_aarch64_feature_detected!("aes") {
+        // SAFETY: AES/PMULL was detected, `len` is even and the assertion above bounds it by
+        // every slice.
         unsafe { neon::fold_row_planes_pmull(dst, lo, hi, rho, len) };
         return;
     }
@@ -221,10 +221,10 @@ pub(super) fn chi_lane_dots(
             && b1.0.len() >= width
             && b1.1.len() >= width
     );
-    #[cfg(all(aarch64_neon_le, target_feature = "aes"))]
-    if width.is_multiple_of(2) {
-        // SAFETY: AES/PMULL is enabled at compile time, `width` is even and the assertion
-        // above bounds it by every slice.
+    #[cfg(aarch64_neon_le)]
+    if width.is_multiple_of(2) && std::arch::is_aarch64_feature_detected!("aes") {
+        // SAFETY: AES/PMULL was detected, `width` is even and the assertion above bounds it by
+        // every slice.
         unsafe {
             neon::chi_lane_dots_pmull(
                 zero, infinity, endpoint, weights, constant, a0, a1, b0, b1, kappa, width, direct,
