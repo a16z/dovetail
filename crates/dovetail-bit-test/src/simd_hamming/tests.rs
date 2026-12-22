@@ -222,3 +222,26 @@ fn tile_pair_accumulator_worst_case_accumulator_bound() {
         check_tile_pairs(&buffer, blocks, tile, len, "worst case");
     }
 }
+
+#[test]
+fn tile_pair_accumulator_rejects_overflowing_and_short_shapes() {
+    let half = 1_usize << (usize::BITS / 2);
+    for_each_level(|level, _| {
+        for (buffer, blocks, tile, len, counts) in [
+            (8, half, half, 1, 4),
+            (8, half, 0, 0, 4),
+            (7, 2, 4, 4, 4),
+            (8, 2, 4, 5, 4),
+            (8, 2, 4, 4, 3),
+        ] {
+            let run = || {
+                let (buffer, mut counts) = (vec![0; buffer], vec![0; counts]);
+                accumulate_tile_pairs(&buffer, blocks, tile, len, &mut counts)
+            };
+            assert!(
+                std::panic::catch_unwind(run).is_err(),
+                "{level} blocks={blocks} tile={tile} len={len}"
+            );
+        }
+    });
+}

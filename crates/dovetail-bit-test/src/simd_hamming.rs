@@ -161,11 +161,14 @@ pub(crate) fn accumulate_tile_pairs(
     len: usize,
     counts: &mut [u64],
 ) -> bool {
+    assert!(blocks.checked_mul(tile).is_some_and(|n| buffer.len() >= n) && len <= tile);
+    assert!(blocks
+        .checked_mul(blocks)
+        .is_some_and(|n| counts.len() >= n));
+    assert!((len as u128) * 64 <= u128::from(u64::MAX));
     #[cfg(target_arch = "x86_64")]
     match X86_DISPATCH.level() {
         X86Level::Avx512 => {
-            assert!(buffer.len() >= blocks * tile && len <= tile);
-            assert!(counts.len() >= blocks * blocks);
             // SAFETY: feature detection checked by `X86_DISPATCH.level()`; bounds checked above.
             unsafe {
                 accumulate_tile_pairs_avx512(buffer, blocks, tile, len, counts);
@@ -173,8 +176,6 @@ pub(crate) fn accumulate_tile_pairs(
             return true;
         }
         X86Level::Avx2 => {
-            assert!(buffer.len() >= blocks * tile && len <= tile);
-            assert!(counts.len() >= blocks * blocks);
             // SAFETY: AVX2 checked by `X86_DISPATCH.level()`; bounds checked above.
             unsafe {
                 accumulate_tile_pairs_avx2(buffer, blocks, tile, len, counts);
@@ -185,11 +186,6 @@ pub(crate) fn accumulate_tile_pairs(
     }
     #[cfg(target_arch = "aarch64")]
     {
-        assert!(blocks.checked_mul(tile).is_some_and(|n| buffer.len() >= n) && len <= tile);
-        assert!(blocks
-            .checked_mul(blocks)
-            .is_some_and(|n| counts.len() >= n));
-        assert!((len as u128) * 64 <= u128::from(u64::MAX));
         // SAFETY: NEON is mandatory on AArch64; buffer layout, counts capacity, and
         // total bit-count bounds are asserted above.
         unsafe {
