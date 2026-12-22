@@ -1,8 +1,8 @@
 //! Explicit AVX-512 (`W = 8` u64 lanes / 16 u32 lanes) table and wide-round kernels.
 use super::super::{
-    add_residues, head, multiplication_matrix, reduce55, sub_residues, BaseGroupedSumTask,
-    BaseGroupedTask, Ext6, FoldPairs, FoldSumTask, FoldTask, FoldedValues, Lazy, PlaneChunk,
-    Planes, BARRETT, BLOCK, DEGREE, PRODUCT, Q,
+    head, multiplication_matrix, reduce55, BaseGroupedSumTask, BaseGroupedTask, Ext6, FoldPairs,
+    FoldSumTask, FoldTask, FoldedValues, Lazy, PlaneChunk, Planes, BARRETT, BLOCK, DEGREE, PRODUCT,
+    Q,
 };
 use super::{PreparedLambda, MODULE_K, RING_DEGREE, WIDE_FOLD};
 use std::arch::x86_64::{
@@ -68,7 +68,7 @@ fn hsum8_u64(v: __m512i) -> u64 {
 #[target_feature(enable = "avx512f,avx512bw,avx512dq,avx512vl")]
 fn difference(high: &[u32], low: &[u32], out: &mut [u32; BLOCK]) {
     let n = high.len().min(low.len());
-    debug_assert!(n <= BLOCK);
+    assert!(n <= BLOCK, "cells of one block");
     let vq = _mm512_set1_epi32(Q as i32);
     let mut i = 0;
     while i + 16 <= n {
@@ -94,9 +94,12 @@ fn difference(high: &[u32], low: &[u32], out: &mut [u32; BLOCK]) {
 #[target_feature(enable = "avx512f,avx512bw,avx512dq,avx512vl")]
 fn add_products(left: [&[u32]; DEGREE], right: [&[u32]; DEGREE], sums: &mut [u64; PRODUCT]) {
     let count = left[0].len();
-    debug_assert!(count <= BLOCK);
-    debug_assert!(left.iter().all(|s| s.len() == count));
-    debug_assert!(right.iter().all(|s| s.len() >= count));
+    assert!(
+        count <= BLOCK
+            && left.iter().all(|s| s.len() == count)
+            && right.iter().all(|s| s.len() >= count),
+        "cells of one block"
+    );
     let vec_end = count & !(W - 1);
 
     let mut p0 = [0_u64; 5];
@@ -192,7 +195,8 @@ fn fold_cells(
     let vec_end = count & !(W - 1);
     let mut cell = 0;
     while cell < vec_end {
-        // SAFETY: `cell + 8 <= vec_end <= count <= BLOCK`, and `start + cell + 8 <= end <= pair.0.len()`.
+        // SAFETY: `cell + 8 <= vec_end <= count`. `difference` asserts `count <= BLOCK`, and
+        // the slices passed to it check `end <= pair.0.len()` for every pair.
         unsafe {
             let d0 = load_widen8(differences[0].as_ptr().add(cell));
             let d1 = load_widen8(differences[1].as_ptr().add(cell));
@@ -257,12 +261,19 @@ fn fold_base_cells(
     start: usize,
     end: usize,
 ) {
+    assert!(
+        start <= end
+            && end <= low.len().min(high.len())
+            && out.iter().all(|plane| end <= plane.len()),
+        "cells of the task"
+    );
     let count = end - start;
     let vec_end = count & !(W - 1);
     let vq64 = _mm512_set1_epi64(i64::from(Q));
     let mut i = 0;
     while i < vec_end {
-        // SAFETY: `start + i + 8 <= end <= low.len(), high.len(), out[k].len()`.
+        // SAFETY: `start + i + 8 <= end`, and the assertion above bounds `end` by the length of
+        // `low`, `high` and every plane of `out`.
         unsafe {
             let lo = load_widen8(low.as_ptr().add(start + i));
             let hi = load_widen8(high.as_ptr().add(start + i));
@@ -365,13 +376,16 @@ pub(in crate::extension) fn scale_plane_slices(
     dst: &mut [&mut [u32]; DEGREE],
 ) {
     let len = src[0].len();
-    debug_assert!(src.iter().all(|s| s.len() == len));
-    debug_assert!(dst.iter().all(|d| d.len() == len));
+    assert!(
+        src.iter().all(|s| s.len() == len) && dst.iter().all(|d| d.len() == len),
+        "planes of one length"
+    );
     let matrix = multiplication_matrix(factor);
     let vec_end = len & !(W - 1);
     let mut i = 0;
     while i < vec_end {
-        // SAFETY: `i + 8 <= vec_end <= len`, checked on every plane of `src` and `dst`.
+        // SAFETY: `i + 8 <= vec_end <= len`, and the assertion above gives every plane of
+        // `src` and `dst` that length.
         unsafe {
             let s0 = load_widen8(src[0].as_ptr().add(i));
             let s1 = load_widen8(src[1].as_ptr().add(i));
@@ -509,6 +523,7 @@ pub(in crate::extension) fn grouped_task<const M: usize>(task: BaseGroupedTask<'
     } = task;
     let blocks = out[0].len() / stride;
     let block_src = M * stride;
+    assert!(blocks * block_src <= src.len(), "records of every block");
     let vec_end = stride & !(W - 1);
     for (coord, plane) in out.iter_mut().enumerate() {
         let w: [u64; M] = core::array::from_fn(|m| u64::from(weights[m].0[coord]));
@@ -519,8 +534,8 @@ pub(in crate::extension) fn grouped_task<const M: usize>(task: BaseGroupedTask<'
             let mut i = 0;
             while i < vec_end {
                 let mut acc = _mm512_setzero_si512();
-                // SAFETY: `s_base + m * stride + i + 8 <= (b + 1) * M * stride <= src.len()`
-                // and `i + 8 <= stride == dst.len()`.
+                // SAFETY: `s_base + m * stride + i + 8 <= (b + 1) * block_src`, at most `src.len()`
+                // by the assertion above, and `i + 8 <= stride == dst.len()`.
                 unsafe {
                     for (m, &w_m) in wv.iter().enumerate() {
                         let sv = load_widen8(src.as_ptr().add(s_base + m * stride + i));
@@ -562,6 +577,10 @@ pub(in crate::extension) fn grouped_sum_task<const M: usize>(
     } = task;
     let blocks = out_lo[0].len() / stride;
     let block_src = M * stride;
+    assert!(
+        blocks * block_src <= src_lo.len().min(src_hi.len()),
+        "records of every block"
+    );
     let w_coords: [[u64; M]; DEGREE] =
         core::array::from_fn(|coord| core::array::from_fn(|m| u64::from(weights[m].0[coord])));
     let w_vecs: [[__m512i; M]; DEGREE] = core::array::from_fn(|coord| {
@@ -591,8 +610,9 @@ pub(in crate::extension) fn grouped_sum_task<const M: usize>(
                     let cell = offset + i;
                     let mut lo_acc = _mm512_setzero_si512();
                     let mut hi_acc = _mm512_setzero_si512();
-                    // SAFETY: `s_base + m * stride + cell + 8 <= src.len()`,
-                    // `i + 8 <= count <= dst_lo.len(), dst_hi.len(), BLOCK`.
+                    // SAFETY: `s_base + m * stride + cell + 8 <= (b + 1) * block_src`, at most the
+                    // length of `src_lo` and `src_hi` by the assertion above. Both destinations hold
+                    // `count <= BLOCK` cells and `i + 8 <= count`.
                     unsafe {
                         for m in 0..M {
                             let idx = s_base + m * stride + cell;
@@ -731,5 +751,4 @@ pub(in crate::extension) fn fold_block_wide(
     }
     let raw_refs: [&[u32]; DEGREE] = core::array::from_fn(|k| raw[k].as_slice());
     scale_plane_slices(&raw_refs, eq_scale, dst);
-    let _ = (add_residues, sub_residues);
 }

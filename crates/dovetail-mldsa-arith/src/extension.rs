@@ -537,13 +537,13 @@ impl<const M: usize> BaseGroupedSumTask<'_, M> {
 /// Multiply each cell of six coordinate planes `src` by `factor`, writing the
 /// reduced words into `dst`.
 ///
-/// Precondition: every `src` and `dst` slice has the same length, and every
+/// Panics if the slices of `src` and `dst` do not all have one length. Every
 /// input word in `src` is below `q`. Each matrix entry is below `q`, so each
 /// accumulator satisfies `acc <= 6 * (q - 1)^2 < 2^48.6 < 2^55` before `reduce55`.
 pub fn scale_plane_slices(src: &[&[u32]; DEGREE], factor: Ext6, dst: &mut [&mut [u32]; DEGREE]) {
     let len = src[0].len();
-    debug_assert!(src.iter().all(|s| s.len() == len));
-    debug_assert!(dst.iter().all(|d| d.len() == len));
+    assert!(src.iter().all(|s| s.len() == len), "planes of one length");
+    assert!(dst.iter().all(|d| d.len() == len), "planes of one length");
     let matrix = multiplication_matrix(factor);
     let (s0, s1, s2, s3, s4, s5) = (src[0], src[1], src[2], src[3], src[4], src[5]);
     for (out, row) in dst.iter_mut().zip(&matrix) {

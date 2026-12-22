@@ -193,6 +193,9 @@ pub mod at {
     }
 
     /// The products of the cells of six planes by one element.
+    ///
+    /// # Panics
+    /// If the planes of `src` and `dst` do not all have one length.
     pub fn scale_plane_slices(
         checked: Checked,
         src: &[&[u32]; DEGREE],
@@ -294,7 +297,10 @@ pub mod at {
     /// The fold of the four polynomials of four records by the planes of
     /// `lam_fold`, one reduction a slot and plane, negated when `negate`
     /// holds, then the product by `eq_scale` into `dst`. Every word of
-    /// `polys` is below `2^24` and every plane of `dst` holds 256 words.
+    /// `polys` is below `2^24`.
+    ///
+    /// # Panics
+    /// If a plane of `dst` does not hold 256 words.
     pub fn fold_block_wide(
         checked: Checked,
         polys: &[[[u32; RING_DEGREE]; MODULE_K]; WIDE_FOLD],
@@ -329,6 +335,9 @@ pub fn step_backward_diffs(d: &mut [[u32; RING_DEGREE]; WIDE_FOLD]) {
 }
 
 /// The fold of one block of the wide round, at the level of the process.
+///
+/// # Panics
+/// If a plane of `dst` does not hold 256 words.
 pub fn fold_block_wide(
     polys: &[[[u32; RING_DEGREE]; MODULE_K]; WIDE_FOLD],
     lam_fold: &[PreparedLambda; WIDE_FOLD],
@@ -354,7 +363,10 @@ pub fn inner_product(weights: &Planes, values: &Planes) -> Ext6 {
 }
 
 /// The parent's product of six planes by one element, at the level of the
-/// process. The words of `src` are below `q` and every slice has one length.
+/// process. The words of `src` are below `q`.
+///
+/// # Panics
+/// If the planes of `src` and `dst` do not all have one length.
 #[cfg(not(test))]
 pub fn scale_plane_slices(src: &[&[u32]; DEGREE], factor: Ext6, dst: &mut [&mut [u32]; DEGREE]) {
     at::scale_plane_slices(process(), src, factor, dst);
@@ -584,8 +596,10 @@ macro_rules! level_kernels {
             $(#[target_feature(enable = $features)])?
             pub(in crate::extension) fn scale_plane_slices(src: &[&[u32]; DEGREE], factor: Ext6, dst: &mut [&mut [u32]; DEGREE]) {
                 let len = src[0].len();
-                debug_assert!(src.iter().all(|s| s.len() == len));
-                debug_assert!(dst.iter().all(|d| d.len() == len));
+                assert!(
+                    src.iter().all(|s| s.len() == len) && dst.iter().all(|d| d.len() == len),
+                    "planes of one length"
+                );
                 let matrix = multiplication_matrix(factor);
                 let (s0, s1, s2, s3, s4, s5) = (src[0], src[1], src[2], src[3], src[4], src[5]);
                 for (out, row) in dst.iter_mut().zip(&matrix) {

@@ -1,9 +1,10 @@
 use super::super::{
-    inner_product, pair_sums, scale_plane_slices, BaseGroupedSumTask, BaseGroupedTask, Ext6,
-    FoldSumTask, FoldTask, Planes, DEGREE,
+    inner_product, multiplication_matrix, pair_sums, scale_plane_slices, BaseGroupedSumTask,
+    BaseGroupedTask, Ext6, FoldSumTask, FoldTask, FoldedValues, Planes, DEGREE,
 };
 use super::{at, process, select, Checked, Level, LEVEL_VARIABLE};
 use dovetail_mldsa::params::Q;
+use std::panic::{catch_unwind, AssertUnwindSafe};
 
 struct Lcg(u64);
 
@@ -158,6 +159,141 @@ fn the_scaling_at_every_supported_level_is_the_parents_scaling() {
                     at::scale_plane_slices(checked, &src, factor + Ext6::ONE, &mut dst);
                     assert_ne!(elements(&got), elements(&want));
                 }
+            }
+        }
+    }
+}
+
+fn panics(run: impl FnOnce()) -> bool {
+    catch_unwind(AssertUnwindSafe(run)).is_err()
+}
+
+/// Six planes of 256 words, plane `short` of them with `cut` words fewer.
+/// The words cut off stay in the allocation behind the plane, so a kernel
+/// that runs past the plane changes them and does not fault.
+fn cut_planes(planes: &mut [[u32; 256]; DEGREE], short: usize, cut: usize) -> [&mut [u32]; DEGREE] {
+    let mut index = 0..;
+    planes.each_mut().map(|plane| {
+        let len = if index.next() == Some(short) {
+            256 - cut
+        } else {
+            256
+        };
+        &mut plane[..len]
+    })
+}
+
+#[test]
+fn a_short_plane_panics_before_any_write_at_every_supported_level() {
+    use super::{PreparedLambda, MODULE_K, RING_DEGREE, WIDE_FOLD};
+    /// More than every plane: none is short.
+    const NONE: usize = DEGREE;
+    let factor = Ext6([3, 1, 4, 1, 5, 9]);
+    let polys = [[[1_u32; RING_DEGREE]; MODULE_K]; WIDE_FOLD];
+    let lambda = PreparedLambda::new(MODULE_K, &vec![Ext6::ONE; MODULE_K * RING_DEGREE]);
+    let lam_fold: [PreparedLambda; WIDE_FOLD] = core::array::from_fn(|_| lambda.scaled(Ext6::ONE));
+    for checked in levels("short planes") {
+        let scale = |short_src: usize, short_dst: usize, cut: usize| {
+            let (mut src, mut dst) = ([[7_u32; 256]; DEGREE], [[Q; 256]; DEGREE]);
+            let source = cut_planes(&mut src, short_src, cut).map(|plane| &*plane);
+            let mut out = cut_planes(&mut dst, short_dst, cut);
+            let refused = panics(|| at::scale_plane_slices(checked, &source, factor, &mut out));
+            (refused, dst == [[Q; 256]; DEGREE])
+        };
+        let fold = |short: usize, cut: usize| {
+            let mut dst = [[Q; 256]; DEGREE];
+            let mut out = cut_planes(&mut dst, short, cut);
+            let refused = panics(|| {
+                at::fold_block_wide(checked, &polys, &lam_fold, factor, false, &mut out);
+            });
+            (refused, dst == [[Q; 256]; DEGREE])
+        };
+        assert_eq!(scale(NONE, NONE, 0), (false, false), "{checked:?}");
+        assert_eq!(fold(NONE, 0), (false, false), "{checked:?}");
+        for short in 0..DEGREE {
+            for cut in [1, 8, 255, 256] {
+                let label = format!("{checked:?}, plane {short} without {cut} words");
+                assert_eq!(scale(short, NONE, cut), (true, true), "source, {label}");
+                assert_eq!(scale(NONE, short, cut), (true, true), "output, {label}");
+                assert_eq!(fold(short, cut), (true, true), "fold of a block, {label}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_short_source_of_a_fold_task_panics_at_every_supported_level() {
+    const STRIDE: usize = 32;
+    const M: usize = 2;
+    let weights = [Ext6::ONE; M];
+    let base = [1_u32; 2 * M * STRIDE];
+    for checked in levels("short sources") {
+        let grouped = |cut: usize| {
+            let mut out = [[0_u32; 2 * STRIDE]; DEGREE];
+            panics(|| {
+                let task = BaseGroupedTask {
+                    src: &base[cut..],
+                    out: out.each_mut().map(|plane| &mut plane[..]),
+                    stride: STRIDE,
+                    weights,
+                };
+                at::grouped_task(checked, task);
+            })
+        };
+        let grouped_sum = |cut_lo: usize, cut_hi: usize| {
+            let mut out = [[[0_u32; 2 * STRIDE]; DEGREE]; 2];
+            let table = [1_u32; 2 * STRIDE];
+            panics(|| {
+                let [out_lo, out_hi] = &mut out;
+                let task = BaseGroupedSumTask {
+                    src_lo: &base[cut_lo..],
+                    src_hi: &base[cut_hi..],
+                    out_lo: out_lo.each_mut().map(|plane| &mut plane[..]),
+                    out_hi: out_hi.each_mut().map(|plane| &mut plane[..]),
+                    w_lo: [&table; DEGREE],
+                    w_hi: [&table; DEGREE],
+                    stride: STRIDE,
+                    weights,
+                };
+                let _ = at::grouped_sum_task(checked, task);
+            })
+        };
+        // The cut sources of a fold of residues: a low one, a high one, and
+        // one plane of the output.
+        let residues = |cuts: [usize; 3]| {
+            let mut lower = [[[1_u32; STRIDE]; DEGREE]; 2];
+            let mut out = [[[0_u32; STRIDE]; DEGREE]; 2];
+            let upper = [1_u32; STRIDE];
+            panics(|| {
+                let mut out = out
+                    .each_mut()
+                    .map(|planes| planes.each_mut().map(|plane| &mut plane[..]));
+                let last = core::mem::take(&mut out[1][DEGREE - 1]);
+                out[1][DEGREE - 1] = &mut last[cuts[2]..];
+                let task = FoldSumTask {
+                    weights: lower
+                        .each_mut()
+                        .map(|planes| planes.each_mut().map(|plane| (&mut plane[..], &upper[..]))),
+                    values: FoldedValues::Base {
+                        low: [&upper, &upper[cuts[0]..]],
+                        high: [&upper, &upper[cuts[1]..]],
+                        out,
+                        challenge: Ext6::ONE,
+                    },
+                    matrix: multiplication_matrix(Ext6::ONE),
+                };
+                let _ = at::fold_sum_task(checked, task);
+            })
+        };
+        assert!(!grouped(0) && !grouped_sum(0, 0) && !residues([0; 3]));
+        for cut in [1, 8, STRIDE] {
+            assert!(grouped(cut), "{checked:?} without {cut} words");
+            assert!(grouped_sum(cut, 0), "{checked:?} without {cut} low words");
+            assert!(grouped_sum(0, cut), "{checked:?} without {cut} high words");
+            for source in 0..3 {
+                let mut cuts = [0; 3];
+                cuts[source] = cut;
+                assert!(residues(cuts), "{checked:?}, cuts {cuts:?}");
             }
         }
     }
