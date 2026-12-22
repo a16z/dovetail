@@ -18,6 +18,8 @@ const LANES: usize = 16;
 const COLS: usize = 4 * LANES;
 const SOURCE_BATCH_STRIPS: usize = 4; // 64 sources per task (good Rayon load balance & L1 fit)
 type Vector = [u32; LANES];
+/// Results of 64 rows on 16 sources. Entry `[r % 16][16 * (r / 16) + s]` holds
+/// row `r` and source `s`, so the 16 sources of a row are adjacent.
 type GroupTile = [[i32; COLS]; LANES];
 
 // The C ABI enters with streaming mode off. Refuse a live or dormant ZA
@@ -26,9 +28,10 @@ type GroupTile = [[i32; COLS]; LANES];
 // vector registers, including the callee-saved low halves of v8-v15. This leaf
 // makes no calls in SM.
 // x0 points to one source strip, x1 to 8 * x2 strip pointers (four positive and
-// four negative strips per row group), and x4 to x2 output tiles of 16 rows of
-// 64 i32s. Each strip holds at least x3 vectors. Both loops decrement before
-// testing, so the caller must pass positive counts x2 and x3.
+// four negative strips per row group), and x4 to x2 output tiles of 16 * 64
+// i32s. Each strip holds at least x3 vectors. Both loops decrement before
+// testing, so the caller must pass positive counts x2 and x3. ZA rows follow
+// the source strip, and the vertical stores write ZA columns, one per output row.
 core::arch::global_asm!(
     r#"
     .arch armv9-a+sme2
@@ -83,13 +86,13 @@ _dovetail_proj_bmopa_bmops:
 
     mov w12, #0
 3:
-    st1w {za0h.s[w12, 0]}, p0, [x4]
+    st1w {za0v.s[w12, 0]}, p0, [x4]
     add x4, x4, #64
-    st1w {za1h.s[w12, 0]}, p0, [x4]
+    st1w {za1v.s[w12, 0]}, p0, [x4]
     add x4, x4, #64
-    st1w {za2h.s[w12, 0]}, p0, [x4]
+    st1w {za2v.s[w12, 0]}, p0, [x4]
     add x4, x4, #64
-    st1w {za3h.s[w12, 0]}, p0, [x4]
+    st1w {za3v.s[w12, 0]}, p0, [x4]
     add x4, x4, #64
     add w12, w12, #1
     cmp w12, #16
@@ -247,7 +250,9 @@ pub(super) fn try_first_layer_sme2(
     let (active, negative, neg_counts) =
         crate::packed_plane::pack(&c.selectors, c.radix, c.groups, c.output, padded_rows);
     let mut positive = vec![0_u64; padded_rows * per];
-    let mut bias = vec![0_i64; padded_rows];
+    // Tile entries and biases lie in [-radix, radix]. The radix bound above keeps
+    // their sum in i32.
+    let mut bias = vec![0_i32; padded_rows];
     for r in 0..rows {
         let mut pos_cnt = 0_u64;
         let base = r * per;
@@ -256,7 +261,7 @@ pub(super) fn try_first_layer_sme2(
             positive[base + w] = p;
             pos_cnt += u64::from(p.count_ones());
         }
-        bias[r] = pos_cnt.cast_signed() - neg_counts[r].cast_signed();
+        bias[r] = (pos_cnt.cast_signed() - neg_counts[r].cast_signed()) as i32;
     }
 
     let strip_vecs = 2 * per;
@@ -306,8 +311,8 @@ pub(super) fn try_first_layer_sme2(
         let mut local = vec![0_i64; rows * len];
         let mut src_strip = vec![[0_u32; LANES]; strip_vecs];
         let mut tiles = vec![[[0_i32; COLS]; LANES]; row_groups];
-        let mut rlo = i64::MAX;
-        let mut rhi = i64::MIN;
+        let mut rlo = i32::MAX;
+        let mut rhi = i32::MIN;
 
         for s_off in (0..len).step_by(LANES) {
             let valid_s = (len - s_off).min(LANES);
@@ -331,20 +336,20 @@ pub(super) fn try_first_layer_sme2(
             }
             for (g, tile) in tiles.iter().enumerate() {
                 let r_base = g * COLS;
-                let r_count = (rows - r_base).min(COLS);
-                for (s, row_vals) in tile.iter().enumerate().take(valid_s) {
-                    let col = s_off + s;
-                    for (r, &rv) in row_vals.iter().enumerate().take(r_count) {
-                        let rr = r_base + r;
-                        let val = (i64::from(rv) + bias[rr]) >> 1;
+                for r in 0..(rows - r_base).min(COLS) {
+                    let from = &tile[r % LANES][r / LANES * LANES..][..LANES];
+                    let to = &mut local[(r_base + r) * len + s_off..][..valid_s];
+                    let bias = bias[r_base + r];
+                    for (to, &v) in to.iter_mut().zip(from) {
+                        let val = (v + bias) >> 1;
                         rlo = rlo.min(val);
                         rhi = rhi.max(val);
-                        local[rr * len + col] = val;
+                        *to = i64::from(val);
                     }
                 }
             }
         }
-        Some(Some((start, end, local, rlo, rhi)))
+        Some(Some((start, end, local, rlo.into(), rhi.into())))
     };
 
     #[cfg(feature = "parallel")]
