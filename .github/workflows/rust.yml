@@ -711,7 +711,7 @@ jobs:
   test-workspace:
     name: Test workspace
     runs-on: ubuntu-latest
-    needs: [changes, fmt, taplo, typos, machete, clippy, doc, serial-build, test-build, test, test-heavy, test-direct, test-mldsa-components, serial-refusals-build, serial-refusals, test-mldsa-lane, keccak-simd, aarch64]
+    needs: [changes, fmt, taplo, typos, machete, clippy, doc, serial-build, test-build, test, test-heavy, test-direct, test-mldsa-components, serial-refusals-build, serial-refusals, test-mldsa-lane, keccak-simd, aarch64, macos]
     if: always()
     steps:
       - name: Check workspace test results
@@ -743,7 +743,8 @@ jobs:
             "serial-refusals=${{ needs.serial-refusals.result }}" \
             "test-mldsa-lane=${{ needs.test-mldsa-lane.result }}" \
             "keccak-simd=${{ needs.keccak-simd.result }}" \
-            "aarch64=${{ needs.aarch64.result }}"; do
+            "aarch64=${{ needs.aarch64.result }}" \
+            "macos=${{ needs.macos.result }}"; do
             value="${result#*=}"
             if [ "$value" = success ]; then
               continue
@@ -772,6 +773,7 @@ jobs:
           - {lane: baseline, backend: auto}
           - {lane: baseline-mldsa, backend: auto}
           - {lane: gkr, backend: auto}
+          - {lane: kernels, backend: auto}
           - {lane: keccak, backend: platform}
           - {lane: keccak, backend: avx2}
           - {lane: keccak, backend: avx512}
@@ -859,6 +861,7 @@ jobs:
         if: matrix.lane == 'gkr'
         env:
           RUSTFLAGS: '-D warnings -C target-feature=+avx512f,+avx512bw,+avx512vbmi,+vpclmulqdq,+gfni,+pclmulqdq'
+          DOVETAIL_REQUIRE_X86_LEVELS: '1'
         shell: bash
         run: |
           set -euo pipefail
@@ -874,6 +877,16 @@ jobs:
           else
             "${gkr[@]}"
           fi
+      # Default builds pick these kernels at run time, so the GKR suite runs
+      # again without the fixed target features. A missing level is an error.
+      - name: Test runtime-selected x86 kernels at every level
+        if: matrix.lane == 'kernels'
+        shell: bash
+        run: |
+          set -euo pipefail
+          export DOVETAIL_REQUIRE_X86_LEVELS=1
+          cargo test --profile ci --locked -p dovetail-bit-test -p dovetail-proof-prover --all-features --lib
+          cargo test --profile ci --locked -p dovetail-keccak-gkr --all-features --lib -- --skip chain::tests::
       # Keep the default release flags for these tests. The GKR target
       # features above apply only to the GKR command.
       - name: Test ML-DSA per-key kernels
@@ -900,7 +913,7 @@ jobs:
           DOVETAIL_REQUIRE_X86_LEVELS=1 cargo test --release --locked -p dovetail-mldsa-arith --all-features --lib -- --skip perkey::tests::
       - name: Test ML-DSA unit kernels
         if: matrix.lane == 'baseline'
-        run: cargo test --release --locked -p dovetail-mldsa --all-features --lib
+        run: DOVETAIL_REQUIRE_X86_LEVELS=1 cargo test --release --locked -p dovetail-mldsa --all-features --lib
       # Avoid per-crate ThinLTO across both tables feature graphs. Use the
       # same release settings for their shared dependencies in both steps.
       - name: Test ML-DSA verification, witnesses and signing
@@ -1059,3 +1072,41 @@ jobs:
             tee "$RUNNER_TEMP/claim-tables"
           grep -Fx "test ${prefix}match_portable_across_panels_and_octet_tails ... ok" "$RUNNER_TEMP/claim-tables"
           grep -Fx "test ${prefix}cross_bridge_batches_and_respect_memory_cap ... ok" "$RUNNER_TEMP/claim-tables"
+
+  # The SME2 kernels and their streaming assembly are compiled on macOS only,
+  # so this is the one job where Clippy reads them.
+  macos:
+    # A budget overrun fails visibly; it never turns missing tests green.
+    timeout-minutes: ${{ github.event_name == 'pull_request' && 25 || 45 }}
+    needs: changes
+    if: needs.changes.outputs.required == 'true'
+    name: macOS SME2 kernels and fallbacks
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions-rust-lang/setup-rust-toolchain@3f76200202540b8520e0c156f4476e06c333d410 # v2.0.2
+        with:
+          cache: false
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: macos-kernels
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Require an arm64 runner and report SME2
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = arm64
+          sysctl -n machdep.cpu.brand_string
+          # Hosted runners may lack SME2. Its tests then skip and say so;
+          # where it exists, a skipped test is an error.
+          if [ "$(sysctl -n hw.optional.arm.FEAT_SME2 2>/dev/null || echo 0)" = 1 ]; then
+            echo "DOVETAIL_REQUIRE_SME2=1" >> "$GITHUB_ENV"
+          else
+            echo "::notice::This runner lacks SME2. The SME2 kernels are linted here and not executed."
+          fi
+      - name: Lint the SME2 kernels
+        run: cargo clippy --locked -p dovetail-bit-test -p dovetail-keccak-gkr -p dovetail-proof-prover --all-targets --all-features -- -D warnings
+      - name: Test the SME2 kernels and their fallbacks
+        run: |
+          set -euo pipefail
+          cargo test --profile ci --locked -p dovetail-bit-test -p dovetail-proof-prover --all-features
+          cargo test --profile ci --locked -p dovetail-keccak-gkr --all-features --lib -- --skip chain::tests::

@@ -87,10 +87,15 @@ produce identical bytes.
 | `DOVETAIL_MLDSA_NATIVE_KERNELS` | ML-DSA prover tables and wide round | `portable`, `avx2`, `avx512` |
 | `DOVETAIL_MLDSA_PERKEY_KERNELS` | ML-DSA per-key verifier | `portable`, `avx2`, `avx512` |
 | `DOVETAIL_PARITY_KERNELS` | Parity bridge row counts | `portable`, `popcnt`, `avx2`, `avx512` |
+| `DOVETAIL_BIT_TEST_CONTRACT` | Bit-test table contraction | `portable`, `avx2`, `avx512` |
+| `DOVETAIL_BIT_TEST_MATERIALIZE` | Bit-test table materialization | `portable`, `avx2`, `avx512` |
+| `DOVETAIL_BIT_TEST_HAMMING` | Bit-test Hamming counts | `portable`, `avx2`, `avx512` |
+| `DOVETAIL_MLDSA_NTT` | ML-DSA number-theoretic transform | `portable`, `avx2`, `avx512` |
+| `DOVETAIL_MLDSA_EXPAND_SIMD` | ML-DSA matrix expansion (rejection sampling) | `portable`, `avx2`, `avx512` |
 | `DOVETAIL_KECCAK_BACKEND` | Batched Keccak with `dovetail-keccak/test-hooks` | `auto`, `platform`, `hybrid` (AArch64 with SHA3), `avx2`, `avx512` (x86-64) |
 
-The five `*_KERNELS` variables apply only to x86-64 builds that include
-the corresponding runtime dispatcher. Unset variables and `auto` for
+All variables except `DOVETAIL_KECCAK_BACKEND` apply only to x86-64 builds
+that include the corresponding runtime dispatcher. Unset variables and `auto` for
 Keccak use CPU detection. An unknown name, a non-Unicode value or a
 backend unavailable on this CPU also uses that default. In the dispatcher's
 own unit tests (`cfg(test)`, including release tests), these bad overrides
