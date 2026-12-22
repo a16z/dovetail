@@ -94,6 +94,14 @@ fn sme2_worker_cap() -> Option<usize> {
     })
 }
 
+// The C ABI enters with streaming mode off. Refuse a live or dormant ZA
+// (nonzero SVCR) or a streaming vector length other than 64 bytes before
+// touching either: return 0 and write nothing. SMSTART and SMSTOP clear the
+// vector registers, including the callee-saved low halves of v8-v15. This leaf
+// makes no calls in SM.
+// x0 points to one row strip, x1 to eight mask strip pointers, and x3 to 16
+// rows of 128 u32 results. Each strip holds at least x2 vectors. The loops
+// decrement before testing, so the caller must pass a positive count x2.
 core::arch::global_asm!(
     r#"
     .arch armv9-a+sme2
@@ -237,15 +245,15 @@ fn pack_strip_and_pops(
             continue;
         }
         if lane0 + 4 <= valid_rows {
-            let p0 = src[(row_start + lane0) * row_words + word_off..].as_ptr();
-            let p1 = src[(row_start + lane0 + 1) * row_words + word_off..].as_ptr();
-            let p2 = src[(row_start + lane0 + 2) * row_words + word_off..].as_ptr();
-            let p3 = src[(row_start + lane0 + 3) * row_words + word_off..].as_ptr();
+            let [p0, p1, p2, p3] = core::array::from_fn(|l| {
+                src[(row_start + lane0 + l) * row_words + word_off..][..chunk_words].as_ptr()
+            });
             let mut k = 0;
             while k < vec_pairs {
                 let batch = (vec_pairs - k).min(31);
-                // SAFETY: NEON is baseline on AArch64 little-endian; pointers stay within
-                // `src` (`word_off + 2 * vec_pairs <= row_words`) and `dst` (`2 * chunk_words`).
+                // SAFETY: NEON is baseline on AArch64 little-endian. Each pointer covers
+                // `chunk_words` words, and `2 * (k + i) + 2 <= 2 * vec_pairs <= chunk_words`.
+                // `lane0 + 4 <= 16`, and `dst` is indexed with bounds checks.
                 unsafe {
                     let mut a0 = vdupq_n_u8(0);
                     let mut a1 = vdupq_n_u8(0);
@@ -394,8 +402,10 @@ pub fn try_fill_rows_128(
             );
             let mask_ptrs: [*const Vector; 8] =
                 core::array::from_fn(|s| strips[s * strip_vecs..].as_ptr());
-            // SAFETY: Hardware SME2 + BI32I32 + SVL=64 checked above; asm verifies
-            // thread SVCR == 0 and rdsvl == 64; all buffers cover `strip_vecs` vectors.
+            // SAFETY: `sme2_worker_cap` checked SME2, SME_BI32I32 and the vector length.
+            // The leaf checks this thread's vector length and SM/ZA state. Chunks are
+            // nonempty, so `strip_vecs > 0`. The row strip and all eight mask strips
+            // hold `strip_vecs` vectors, and `tile` holds 16 rows of 128 counts.
             let ok = unsafe {
                 dovetail_lift_bmopa_128(
                     row_strip.as_ptr(),

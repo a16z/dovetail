@@ -20,6 +20,15 @@ const SOURCE_BATCH_STRIPS: usize = 4; // 64 sources per task (good Rayon load ba
 type Vector = [u32; LANES];
 type GroupTile = [[i32; COLS]; LANES];
 
+// The C ABI enters with streaming mode off. Refuse a live or dormant ZA
+// (nonzero SVCR) or a streaming vector length other than 64 bytes before
+// touching either: return 0 and write nothing. SMSTART and SMSTOP clear the
+// vector registers, including the callee-saved low halves of v8-v15. This leaf
+// makes no calls in SM.
+// x0 points to one source strip, x1 to 8 * x2 strip pointers (four positive and
+// four negative strips per row group), and x4 to x2 output tiles of 16 rows of
+// 64 i32s. Each strip holds at least x3 vectors. Both loops decrement before
+// testing, so the caller must pass positive counts x2 and x3.
 core::arch::global_asm!(
     r#"
     .arch armv9-a+sme2
@@ -128,12 +137,11 @@ fn pack_strip_u64(src: &[u64], per: usize, start_row: usize, valid: usize, dst: 
             continue;
         }
         if lane0 + 4 <= valid {
-            let p0 = src[(start_row + lane0) * per..].as_ptr();
-            let p1 = src[(start_row + lane0 + 1) * per..].as_ptr();
-            let p2 = src[(start_row + lane0 + 2) * per..].as_ptr();
-            let p3 = src[(start_row + lane0 + 3) * per..].as_ptr();
-            // SAFETY: NEON is baseline on AArch64 little-endian; all pointers stay within
-            // `src` (`start_row + lane0 + 3 < start_row + valid`) and `dst` (`2 * per` vectors).
+            let [p0, p1, p2, p3] =
+                std::array::from_fn(|l| src[(start_row + lane0 + l) * per..][..per].as_ptr());
+            // SAFETY: NEON is baseline on AArch64 little-endian. Each pointer covers the
+            // `per` words of its row, and `2 * k + 2 <= per`. `lane0 + 4 <= 16`, and
+            // `dst` is indexed with bounds checks.
             unsafe {
                 for k in 0..vec_pairs {
                     let off = 2 * k;
@@ -304,8 +312,11 @@ pub(super) fn try_first_layer_sme2(
         for s_off in (0..len).step_by(LANES) {
             let valid_s = (len - s_off).min(LANES);
             pack_strip_u64(words, per, start + s_off, valid_s, &mut src_strip);
-            // SAFETY: SME2 + BI32I32 + SVL=64 checked by `bmopa_workers`; asm checks
-            // thread SVCR == 0 and rdsvl == 64; all buffers match `row_groups` and `strip_vecs`.
+            // SAFETY: `bmopa_workers` checked SME2, SME_BI32I32 and the vector length.
+            // The leaf checks this thread's vector length and SM/ZA state. `rows > 0`
+            // and `per > 0` make both counts positive. The source strip and each strip
+            // in the pointer table hold `strip_vecs` vectors, the table holds
+            // `8 * row_groups` pointers, and `tiles` holds `row_groups` tiles.
             let ok = unsafe {
                 dovetail_proj_bmopa_bmops(
                     src_strip.as_ptr(),
