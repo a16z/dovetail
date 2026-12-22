@@ -98,7 +98,7 @@ pub(crate) fn hash_valid_keys_into(
     out: &mut [[u8; SHAKE256_OUTPUT_64_BYTES]],
 ) {
     #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
-    if let Some(token) = dovetail_keccak::Sha3Token::detect() {
+    if let Some(token) = dovetail_keccak::Sha3Token::detect_unpinned() {
         hash_equal_len_paired_sha3(token, pk_len, keys, out);
         return;
     }

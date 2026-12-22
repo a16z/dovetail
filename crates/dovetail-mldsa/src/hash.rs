@@ -169,7 +169,7 @@ fn mu_empty_ctx_chunk<'a, F>(
     F: Fn(usize) -> &'a [u8],
 {
     #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
-    if let Some(token) = dovetail_keccak::Sha3Token::detect() {
+    if let Some(token) = dovetail_keccak::Sha3Token::detect_unpinned() {
         mu_empty_ctx_chunk_paired_sha3(token, key_hashes, base, message_at, output);
         return;
     }

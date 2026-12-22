@@ -119,7 +119,7 @@ pub fn expand_matrices_with_usage(
     }
 
     #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
-    if let Some(token) = dovetail_keccak::Sha3Token::detect() {
+    if let Some(token) = dovetail_keccak::Sha3Token::detect_unpinned() {
         let cells = params.k * params.l;
         if cells.is_multiple_of(2) {
             return expand_matrices_with_usage_sha3_inreg(token, params, seeds, entries);
