@@ -1,10 +1,12 @@
 //! Vectorized bit transposition and canonical/lazy field addition for the
-//! honest-bit startup (GFNI + AVX-512 on `x86_64`, NEON on aarch64). Coordinates
-//! are copied through the public field API; this module does not depend on the
-//! representation of `F` or `E`.
+//! honest-bit startup (GFNI + AVX-512 or AVX2 on `x86_64`, NEON on aarch64).
+//! Coordinates are copied through the public field API; this module does not
+//! depend on the representation of `F` or `E`.
 
 #![allow(dead_code)]
 
+#[cfg(target_arch = "x86_64")]
+use crate::x86_level::{gfni_kernels_support, Dispatch, X86Level};
 use crate::{field::E, packed_bits::PackedBits};
 #[cfg(all(
     any(
@@ -30,17 +32,17 @@ pub fn materialize(bits: &PackedBits, weights: &[E], tail: usize) -> Option<Vec<
         return None;
     }
     #[cfg(target_arch = "x86_64")]
-    match x86_materialize_level() {
-        X86MaterializeLevel::Avx512 => {
-            // SAFETY: all target features are checked by `x86_materialize_level`; shape checks above.
+    match X86_DISPATCH.level() {
+        X86Level::Avx512 => {
+            // SAFETY: all target features are checked by `X86_DISPATCH.level()`; shape checks above.
             return Some(unsafe { x86::materialize(bits, weights, tail) });
         }
-        X86MaterializeLevel::Avx2 => {
+        X86Level::Avx2 => {
             let zero = vec![false; weights.len()];
-            // SAFETY: AVX2 checked by `x86_materialize_level`; shape checks above.
+            // SAFETY: AVX2 checked by `X86_DISPATCH.level()`; shape checks above.
             return Some(unsafe { x86_avx2::materialize_parallel(bits, weights, &zero, tail) });
         }
-        X86MaterializeLevel::Portable => {}
+        X86Level::Portable => {}
     }
     #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
     if available() {
@@ -68,18 +70,16 @@ pub fn materialize_parallel(bits: &PackedBits, weights: &[E], zero: &[bool]) -> 
         return None;
     }
     #[cfg(target_arch = "x86_64")]
-    match x86_materialize_level() {
-        X86MaterializeLevel::Avx512 if std::arch::is_x86_feature_detected!("avx512vl") => {
-            // SAFETY: all target features are checked above; shape checks above.
+    match X86_DISPATCH.level() {
+        X86Level::Avx512 => {
+            // SAFETY: all target features are checked by `X86_DISPATCH.level()`; shape checks above.
             return Some(unsafe { x86::materialize_parallel(bits, weights, zero, tail) });
         }
-        X86MaterializeLevel::Avx512 | X86MaterializeLevel::Avx2
-            if std::arch::is_x86_feature_detected!("avx2") =>
-        {
-            // SAFETY: AVX2 checked above; shape checks above.
+        X86Level::Avx2 => {
+            // SAFETY: AVX2 checked by `X86_DISPATCH.level()`; shape checks above.
             return Some(unsafe { x86_avx2::materialize_parallel(bits, weights, zero, tail) });
         }
-        _ => {}
+        X86Level::Portable => {}
     }
     #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
     if available() {
@@ -91,49 +91,14 @@ pub fn materialize_parallel(bits: &PackedBits, weights: &[E], zero: &[bool]) -> 
 }
 
 #[cfg(target_arch = "x86_64")]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum X86MaterializeLevel {
-    Portable,
-    Avx2,
-    Avx512,
-}
+pub(crate) static X86_DISPATCH: Dispatch =
+    Dispatch::new("DOVETAIL_BIT_TEST_MATERIALIZE", gfni_kernels_support);
 
-#[cfg(target_arch = "x86_64")]
-fn x86_materialize_level() -> X86MaterializeLevel {
-    static LEVEL: std::sync::OnceLock<X86MaterializeLevel> = std::sync::OnceLock::new();
-    *LEVEL.get_or_init(|| {
-        let has_avx512 = std::arch::is_x86_feature_detected!("avx512f")
-            && std::arch::is_x86_feature_detected!("avx512bw")
-            && std::arch::is_x86_feature_detected!("avx512vbmi")
-            && std::arch::is_x86_feature_detected!("gfni");
-        let has_avx2 = std::arch::is_x86_feature_detected!("avx2");
-        match std::env::var("DOVETAIL_BIT_TEST_MATERIALIZE")
-            .ok()
-            .as_deref()
-        {
-            Some("portable") => X86MaterializeLevel::Portable,
-            Some("avx2") if has_avx2 => X86MaterializeLevel::Avx2,
-            Some("avx512") if has_avx512 => X86MaterializeLevel::Avx512,
-            _ => {
-                if has_avx512 {
-                    X86MaterializeLevel::Avx512
-                } else if has_avx2 {
-                    X86MaterializeLevel::Avx2
-                } else {
-                    X86MaterializeLevel::Portable
-                }
-            }
-        }
-    })
-}
-
+/// Whether this process runs vector kernels for the supported shapes.
 #[cfg(target_arch = "x86_64")]
 #[must_use]
 pub fn available() -> bool {
-    std::arch::is_x86_feature_detected!("avx512f")
-        && std::arch::is_x86_feature_detected!("avx512bw")
-        && std::arch::is_x86_feature_detected!("avx512vbmi")
-        && std::arch::is_x86_feature_detected!("gfni")
+    X86_DISPATCH.level() != X86Level::Portable
 }
 
 #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
@@ -966,25 +931,6 @@ pub(crate) mod arm {
     pub(super) unsafe fn transpose_for_test(rows: &[u64; 8]) -> [u8; 64] {
         // SAFETY: forwarded from test's NEON guard.
         unsafe { transpose_8x64(rows) }
-    }
-}
-
-#[cfg(test)]
-fn materialize_selected() -> bool {
-    #[cfg(target_arch = "x86_64")]
-    {
-        x86_materialize_level() != X86MaterializeLevel::Portable
-    }
-    #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
-    {
-        available()
-    }
-    #[cfg(not(any(
-        target_arch = "x86_64",
-        all(target_arch = "aarch64", target_endian = "little")
-    )))]
-    {
-        false
     }
 }
 

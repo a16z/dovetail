@@ -1,34 +1,57 @@
 use super::*;
-#[allow(unused_imports)]
-use jolt_field::Ring as _;
-#[test]
-fn tile_pair_accumulator_matches_scalar_across_shapes() {
-    for blocks in [0usize, 1, 2, 3, 4, 5, 7, 8, 9, 13, 17] {
-        for len in [0usize, 1, 7, 8, 9, 16, 23, 64, 112] {
-            let tile = len.max(8);
-            let mut buffer = vec![0u64; blocks * tile];
-            for i in 0..blocks {
-                for w in 0..len {
-                    buffer[i * tile + w] = ((i as u64 + 1).wrapping_mul(0x9e37_79b9_7f4a_7c15))
-                        ^ ((w as u64 + 3).wrapping_mul(0xd134_2543_de82_ef95));
-                }
-            }
-            let mut expected = vec![0u64; blocks * blocks];
-            for i in 0..blocks {
-                for j in i + 1..blocks {
-                    let mut d = 0u64;
-                    for w in 0..len {
-                        d += u64::from((buffer[i * tile + w] ^ buffer[j * tile + w]).count_ones());
-                    }
-                    expected[i * blocks + j] = d;
-                }
-            }
-            let mut actual = vec![0u64; blocks * blocks];
-            if accumulate_tile_pairs(&buffer, blocks, tile, len, &mut actual) {
-                assert_eq!(actual, expected, "blocks={blocks} len={len}");
-            }
+
+// Run `check` with every kernel this CPU supports. The flag says whether the
+// tile accumulator has a kernel at that level.
+fn for_each_level(mut check: impl FnMut(&str, bool)) {
+    #[cfg(target_arch = "x86_64")]
+    X86_DISPATCH.for_each_level(|level| {
+        check(&format!("{level:?}"), level != X86Level::Portable);
+    });
+    #[cfg(not(target_arch = "x86_64"))]
+    check("native", cfg!(target_arch = "aarch64"));
+}
+
+fn popcount(words: &[u64]) -> u64 {
+    words.iter().map(|w| u64::from(w.count_ones())).sum()
+}
+
+fn check_popcounts(src: &[u64], shape: &str) {
+    let expected = popcount(src);
+    for_each_level(|level, _| {
+        let mut dst = vec![0xdead_beef_cafe_babe_u64; src.len()];
+        assert_eq!(
+            copy_and_popcount(src, &mut dst),
+            expected,
+            "{level} {shape}"
+        );
+        assert_eq!(dst, src, "{level} copy {shape}");
+        assert_eq!(popcount_words(src), expected, "{level} popcount {shape}");
+    });
+}
+
+/// Compare all pair distances with scalar counts. Nonzero starting counts
+/// check that the kernel adds, and that it leaves the diagonal and the lower
+/// triangle alone.
+fn check_tile_pairs(buffer: &[u64], blocks: usize, tile: usize, len: usize, shape: &str) {
+    let base: Vec<u64> = (0..blocks * blocks).map(|k| k as u64 * 3 + 1).collect();
+    let mut expected = base.clone();
+    for i in 0..blocks {
+        for j in i + 1..blocks {
+            expected[i * blocks + j] += (0..len)
+                .map(|w| u64::from((buffer[i * tile + w] ^ buffer[j * tile + w]).count_ones()))
+                .sum::<u64>();
         }
     }
+    for_each_level(|level, has_kernel| {
+        let mut actual = base.clone();
+        let ran = accumulate_tile_pairs(buffer, blocks, tile, len, &mut actual);
+        assert_eq!(ran, has_kernel, "{level} {shape}");
+        let expected = if ran { &expected } else { &base };
+        assert!(
+            actual == *expected,
+            "{level} blocks={blocks} len={len} tile={tile} {shape}"
+        );
+    });
 }
 
 #[test]
@@ -61,55 +84,29 @@ fn four_distances_match_scalar_at_simd_and_reduction_boundaries() {
                     .map(|(&x, &y)| u64::from((x ^ y).count_ones()))
                     .sum()
             });
-            assert_eq!(
-                xor_popcount_four(&a, std::array::from_fn(|j| b[j].as_slice())),
-                expected
-            );
-            #[cfg(target_arch = "x86_64")]
-            // SAFETY: each branch detects AVX2 or AVX-512F with VPOPCNTDQ.
-            // xor_popcount_four just checked equal lengths and u64 capacity.
-            // Unaligned transfers use full groups of four or eight
-            // words and matching local arrays. AVX2 widens after at most
-            // 31 vectors, keeping each byte lane at or below 248.
-            unsafe {
-                if std::arch::is_x86_feature_detected!("avx2") {
-                    assert_eq!(
-                        xor_many_avx2::<4>(&a, std::array::from_fn(|j| b[j].as_slice())),
-                        expected
-                    );
-                }
-                if std::arch::is_x86_feature_detected!("avx512f")
-                    && std::arch::is_x86_feature_detected!("avx512vpopcntdq")
-                {
-                    assert_eq!(
-                        xor_many_avx512::<4>(&a, std::array::from_fn(|j| b[j].as_slice())),
-                        expected
-                    );
-                }
-            }
+            for_each_level(|level, _| {
+                let partners = std::array::from_fn(|j| b[j].as_slice());
+                assert_eq!(
+                    xor_popcount_four(&a, partners),
+                    expected,
+                    "{level} len={len}"
+                );
+                #[cfg(target_arch = "x86_64")]
+                assert_eq!(
+                    xor_popcount_one_x86(&a, &b[1]).unwrap_or(expected[1]),
+                    expected[1],
+                    "{level} one len={len}"
+                );
+            });
         }
-    }
-}
-
-#[test]
-fn copy_and_popcount_matches_scalar_across_lengths() {
-    for len in [0usize, 1, 7, 8, 9, 15, 16, 17, 31, 32, 33, 127, 320] {
-        let src: Vec<u64> = (0..len)
-            .map(|i| (i as u64 + 1).wrapping_mul(0x9e37_79b9_7f4a_7c15))
-            .collect();
-        let mut dst = vec![0u64; len];
-        let expected: u64 = src.iter().map(|w| u64::from(w.count_ones())).sum();
-        assert_eq!(copy_and_popcount(&src, &mut dst), expected, "len={len}");
-        assert_eq!(dst, src, "copy mismatch len={len}");
-        assert_eq!(popcount_words(&src), expected, "popcount len={len}");
     }
 }
 
 #[test]
 fn copy_and_popcount_adversarial_and_boundary_lengths() {
     let lengths = [
-        0usize, 1, 2, 3, 7, 8, 9, 15, 16, 17, 61, 62, 63, 64, 65, 119, 120, 121, 247, 248, 249,
-        250, 256, 320, 503,
+        0usize, 1, 2, 3, 7, 8, 9, 15, 16, 17, 31, 32, 33, 36, 39, 61, 62, 63, 64, 65, 119, 120,
+        121, 247, 248, 249, 250, 256, 320, 503,
     ];
     for len in lengths {
         let mut patterns: Vec<Vec<u64>> = vec![
@@ -144,19 +141,7 @@ fn copy_and_popcount_adversarial_and_boundary_lengths() {
             patterns.push(one_last);
         }
         for (pat_idx, src) in patterns.iter().enumerate() {
-            let mut dst = vec![0xdead_beef_cafe_babe_u64; len];
-            let expected: u64 = src.iter().map(|w| u64::from(w.count_ones())).sum();
-            assert_eq!(
-                copy_and_popcount(src, &mut dst),
-                expected,
-                "len={len} pat={pat_idx}"
-            );
-            assert_eq!(dst, *src, "copy mismatch len={len} pat={pat_idx}");
-            assert_eq!(
-                popcount_words(src),
-                expected,
-                "popcount len={len} pat={pat_idx}"
-            );
+            check_popcounts(src, &format!("len={len} pat={pat_idx}"));
         }
     }
 }
@@ -169,12 +154,7 @@ fn copy_and_popcount_worst_case_accumulator_bound() {
     for len in [
         62usize, 63, 247, 248, 249, 250, 7_935, 7_936, 7_937, 7_938, 7_944, 15_872, 16_001,
     ] {
-        let src = vec![u64::MAX; len];
-        let mut dst = vec![0u64; len];
-        let expected = len as u64 * 64;
-        assert_eq!(copy_and_popcount(&src, &mut dst), expected, "len={len}");
-        assert_eq!(dst, src, "copy mismatch len={len}");
-        assert_eq!(popcount_words(&src), expected, "popcount len={len}");
+        check_popcounts(&vec![u64::MAX; len], &format!("all ones len={len}"));
     }
 }
 
@@ -182,7 +162,7 @@ fn copy_and_popcount_worst_case_accumulator_bound() {
 fn tile_pair_accumulator_adversarial_and_panel_boundaries() {
     let block_counts = [0usize, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 17, 33, 37];
     let lengths = [
-        0usize, 1, 2, 3, 7, 8, 9, 61, 62, 63, 64, 65, 119, 120, 121, 187,
+        0usize, 1, 2, 3, 7, 8, 9, 23, 61, 62, 63, 64, 65, 119, 120, 121, 187,
     ];
     for blocks in block_counts {
         for len in lengths {
@@ -215,30 +195,7 @@ fn tile_pair_accumulator_adversarial_and_panel_boundaries() {
                         };
                     }
                 }
-                // Pre-seed counts to verify accumulation (+=) and preservation of diagonal/lower.
-                let base: Vec<u64> = (0..blocks * blocks).map(|k| (k as u64) * 3 + 1).collect();
-                let mut expected = base.clone();
-                for i in 0..blocks {
-                    for j in i + 1..blocks {
-                        let mut d = 0u64;
-                        for w in 0..len {
-                            d += u64::from(
-                                (buffer[i * tile + w] ^ buffer[j * tile + w]).count_ones(),
-                            );
-                        }
-                        expected[i * blocks + j] += d;
-                    }
-                }
-                let mut actual = base;
-                let ran = accumulate_tile_pairs(&buffer, blocks, tile, len, &mut actual);
-                #[cfg(target_arch = "aarch64")]
-                assert!(ran, "NEON pair accumulator must run on aarch64");
-                if ran {
-                    assert_eq!(
-                        actual, expected,
-                        "blocks={blocks} len={len} tile={tile} pat={pat}"
-                    );
-                }
+                check_tile_pairs(&buffer, blocks, tile, len, &format!("pat={pat}"));
             }
         }
     }
@@ -262,22 +219,6 @@ fn tile_pair_accumulator_worst_case_accumulator_bound() {
                 buffer[r * tile..r * tile + len].fill(u64::MAX);
             }
         }
-        let mut expected = vec![0u64; blocks * blocks];
-        for i in 0..blocks {
-            for j in i + 1..blocks {
-                expected[i * blocks + j] = if is_zero(i) == is_zero(j) {
-                    0
-                } else {
-                    len as u64 * 64
-                };
-            }
-        }
-        let mut actual = vec![0u64; blocks * blocks];
-        let ran = accumulate_tile_pairs(&buffer, blocks, tile, len, &mut actual);
-        #[cfg(target_arch = "aarch64")]
-        assert!(ran, "NEON pair accumulator must run on aarch64");
-        if ran {
-            assert_eq!(actual, expected, "worst-case bound len={len}");
-        }
+        check_tile_pairs(&buffer, blocks, tile, len, "worst case");
     }
 }

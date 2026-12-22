@@ -1,72 +1,112 @@
 use super::*;
-#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 use crate::field::{F, MODULUS};
-#[allow(unused_imports)]
-use jolt_field::Ring as _;
-use jolt_field::Zero;
+use jolt_field::{Ring as _, Zero};
+
+/// The sum by definition: visit every set bit, add the canonical weights as
+/// integers and reduce each sum once.
+fn model(bits: &PackedBits, weights: &[E]) -> Vec<E> {
+    let tail = bits.len() / weights.len();
+    let mut sums = vec![[0_u128; 2]; tail];
+    for (row, &w) in bits.words().chunks_exact(tail / 64).zip(weights) {
+        let w = [w.c0(), w.c1()].map(|c| u128::from(c.to_canonical_u64()));
+        for (i, sum) in sums.iter_mut().enumerate() {
+            if (row[i / 64] >> (i % 64)) & 1 == 1 {
+                sum[0] += w[0];
+                sum[1] += w[1];
+            }
+        }
+    }
+    sums.into_iter()
+        .map(|sum| {
+            let [c0, c1] = sum.map(|c| F::from_u64((c % u128::from(MODULUS)) as u64));
+            E::new(c0, c1)
+        })
+        .collect()
+}
+
+// Run `check` with every kernel this CPU supports.
+fn for_each_level(mut check: impl FnMut(&str)) {
+    #[cfg(target_arch = "x86_64")]
+    X86_DISPATCH.for_each_level(|level| check(&format!("{level:?}")));
+    #[cfg(not(target_arch = "x86_64"))]
+    check(if available() { "neon" } else { "portable" });
+}
+
+/// Check the prover's entry point, which falls back to scalar code, and both
+/// vector entry points. The latter must decline exactly when no vector kernel
+/// is selected.
+fn check(bits: &PackedBits, weights: &[E], zero: &[bool], shape: &str) {
+    let tail = bits.len() / weights.len();
+    let expected = model(bits, weights);
+    for_each_level(|level| {
+        let actual = crate::engine::materialize(bits, weights, zero);
+        assert!(actual == expected, "{level} engine {shape}");
+        for (name, vector) in [
+            ("serial", materialize(bits, weights, tail)),
+            ("parallel", materialize_parallel(bits, weights, zero)),
+        ] {
+            assert_eq!(vector.is_some(), available(), "{level} {name} {shape}");
+            assert!(
+                vector.is_none_or(|v| v == expected),
+                "{level} {name} {shape}"
+            );
+        }
+    });
+}
+
+fn mix(seed: u64) -> u64 {
+    let mut s = seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) ^ 0xbf58_476d_1ce4_e5b9;
+    s ^= s >> 30;
+    s = s.wrapping_mul(0x94d0_49bb_1331_11eb);
+    s ^ (s >> 31)
+}
+
+fn weights(count: usize, mode: usize) -> Vec<E> {
+    let near = |low: bool, d: u64| if low { d } else { MODULUS - 1 - d };
+    (0..count as u64)
+        .map(|j| {
+            let s = mix(j + 1);
+            let (c0, c1) = match mode {
+                0 => (MODULUS - 1, MODULUS - 1),
+                // Residues within 64 of zero or the modulus. Their sums reach
+                // [MODULUS, 2^64), where a lazy sum needs a final subtraction.
+                1 => (
+                    near(s & 1 == 0, (s >> 8) % 64),
+                    near(s & 2 == 0, (s >> 16) % 64),
+                ),
+                _ => (s % MODULUS, s.rotate_left(17) % MODULUS),
+            };
+            E::new(F::from_u64(c0), F::from_u64(c1))
+        })
+        .collect()
+}
 
 #[test]
-fn gfni_materialize_matches_independent_source_sum() {
-    #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
-    if materialize_selected() {
-        for startup in 0..=8 {
-            for tail in [64, 128, 192, 512, 576, 1024, 1088] {
-                for mode in 0..4 {
-                    let weights: Vec<E> = (0..1 << startup)
-                        .map(|j| {
-                            E::new(
-                                F::from_u64(if mode == 0 {
-                                    MODULUS - 1
-                                } else if mode == 3 {
-                                    0
-                                } else {
-                                    (j as u64 * 7919 + 17) % MODULUS
-                                }),
-                                F::from_u64(if mode == 1 {
-                                    j as u64
-                                } else if mode == 3 {
-                                    0
-                                } else {
-                                    MODULUS - 1 - j as u64
-                                }),
-                            )
-                        })
-                        .collect();
-                    let bytes: Vec<u8> = (0..weights.len() * tail)
-                        .map(|i| {
-                            if mode == 0 {
-                                1
-                            } else if mode == 3 {
-                                0
-                            } else {
-                                u8::from((i * 13 + i / 7 + i / 67) % 17 < 8)
-                            }
-                        })
-                        .collect();
-                    let bits = PackedBits::from_bytes(&bytes).unwrap();
-                    let actual = materialize(&bits, &weights, tail).unwrap();
-                    for (i, value) in actual.into_iter().enumerate() {
-                        let expected =
-                            weights.iter().enumerate().fold(E::zero(), |sum, (j, &w)| {
-                                if bytes[j * tail + i] == 1 {
-                                    sum + w
-                                } else {
-                                    sum
-                                }
-                            });
-                        assert_eq!(
-                            value, expected,
-                            "startup={startup}, tail={tail}, mode={mode}, i={i}"
-                        );
-                    }
-                }
+fn every_level_matches_the_bitwise_model_on_startup_and_tail_edges() {
+    for startup in 0..=9 {
+        let blocks = 1_usize << startup;
+        for tail in [64, 128, 192, 512, 576, 1024, 1088] {
+            let block_words = tail / 64;
+            for mode in 0..3 {
+                let words: Vec<u64> = (0..blocks * block_words)
+                    .map(|i| if mode == 0 { u64::MAX } else { mix(i as u64) })
+                    .collect();
+                let bits =
+                    PackedBits::from_words_zero_above(words, blocks * tail, blocks * block_words)
+                        .unwrap();
+                check(
+                    &bits,
+                    &weights(blocks, mode),
+                    &vec![false; blocks],
+                    &format!("startup={startup} tail={tail} mode={mode}"),
+                );
             }
         }
     }
 }
 
 #[test]
-fn gfni_materialize_rejects_unsupported_shapes() {
+fn materialize_rejects_unsupported_shapes() {
     for tail in [1, 2, 4, 8, 16, 32, 63, 65, 127] {
         let bits = PackedBits::from_bytes(&vec![1; tail]).unwrap();
         assert!(materialize(&bits, &[E::zero()], tail).is_none());
@@ -81,244 +121,103 @@ fn gfni_materialize_rejects_unsupported_shapes() {
 }
 
 #[test]
-fn gfni_transpose_preserves_every_source_bit() {
-    #[cfg(target_arch = "x86_64")]
-    if available() {
+fn vector_transposes_preserve_every_source_bit() {
+    let check = |name: &str, transpose: &dyn Fn(&[u64; 8]) -> [u8; 64]| {
         for row in 0..8 {
             for bit in 0..64 {
                 let mut rows = [0; 8];
                 rows[row] = 1 << bit;
-                // SAFETY: test checks the same full ISA guard as production.
-                let masks = unsafe { x86::transpose_for_test(&rows) };
-                for (i, &mask) in masks.iter().enumerate() {
-                    assert_eq!(mask, if i == bit { 1 << row } else { 0 });
+                for (i, &mask) in transpose(&rows).iter().enumerate() {
+                    let expected = if i == bit { 1 << row } else { 0 };
+                    assert_eq!(mask, expected, "{name} row={row} bit={bit} i={i}");
                 }
             }
         }
-    }
+    };
+    #[cfg(target_arch = "x86_64")]
+    X86_DISPATCH.for_each_level(|level| match level {
+        X86Level::Portable => {}
+        X86Level::Avx2 => check("avx2", &|rows| {
+            // SAFETY: `for_each_level` runs this level only after detecting AVX2.
+            unsafe { crate::simd_contract::avx2::transpose_8x64_avx2(rows) }
+        }),
+        X86Level::Avx512 => check("avx512", &|rows| {
+            // SAFETY: `for_each_level` runs this level only after detecting
+            // AVX-512F/BW/VL/VBMI and GFNI.
+            unsafe { x86::transpose_for_test(rows) }
+        }),
+    });
     #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
     if available() {
-        for row in 0..8 {
-            for bit in 0..64 {
-                let mut rows = [0; 8];
-                rows[row] = 1 << bit;
-                // SAFETY: test checks the same NEON guard as production.
-                let masks = unsafe { arm::transpose_for_test(&rows) };
-                for (i, &mask) in masks.iter().enumerate() {
-                    assert_eq!(mask, if i == bit { 1 << row } else { 0 });
-                }
-            }
-        }
+        check("neon", &|rows| {
+            // SAFETY: `available` detected NEON.
+            unsafe { arm::transpose_for_test(rows) }
+        });
     }
 }
 
-#[test]
-fn gfni_parallel_materialize_skips_zero_blocks_and_matches_serial() {
-    #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
-    if materialize_selected() {
-        for startup in [0, 1, 2, 3, 7, 8, 9] {
-            let blocks = 1_usize << startup;
-            let tail = 576;
-            let weights: Vec<E> = (0..blocks)
-                .map(|j| {
-                    E::new(
-                        F::from_u64((j as u64 * 123_457 + 19) % MODULUS),
-                        F::from_u64((j as u64 * 9187 + 3) % MODULUS),
-                    )
-                })
-                .collect();
-            let live_blocks = ((blocks * 3) / 4).max(1);
-            let words_per_block = tail / 64;
-            let mut words = vec![0_u64; blocks * words_per_block];
-            let mut zero = vec![false; blocks];
-            for b in 0..blocks {
-                if b >= live_blocks || (blocks > 1 && b % 5 == 0) {
-                    zero[b] = true;
-                } else {
-                    for w in 0..words_per_block {
-                        words[b * words_per_block + w] = ((b as u64)
-                            .wrapping_mul(0x9e37_79b9_7f4a_7c15))
-                            ^ ((w as u64).wrapping_mul(0xbf58_476d_1ce4_e5b9))
-                            ^ 0xa5a5_5a5a_f0f0_0f0f;
-                    }
-                }
-            }
-            let bits = PackedBits::from_words_zero_above(
-                words,
-                blocks * tail,
-                live_blocks * words_per_block,
-            )
-            .unwrap();
-            let expected = materialize(&bits, &weights, tail).unwrap();
-            let actual = materialize_parallel(&bits, &weights, &zero).unwrap();
-            assert_eq!(actual, expected, "startup={startup}");
-        }
-        // All-zero blocks edge case (active.is_empty()).
-        let bits = PackedBits::from_words_zero_above(vec![0_u64; 16], 1024, 0).unwrap();
-        let weights = vec![E::new(F::from_u64(MODULUS - 1), F::from_u64(1)); 16];
-        let zero = vec![true; 16];
-        assert_eq!(
-            materialize_parallel(&bits, &weights, &zero).unwrap(),
-            vec![E::zero(); 64]
-        );
-    }
-}
-
-#[test]
-fn materialize_parallel_matches_portable_on_macro_tile_edges() {
-    #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
-    if materialize_selected() {
-        let portable_ref = |bits: &PackedBits, weights: &[E], zero: &[bool], tail: usize| {
-            let words = bits.words();
-            let live = bits.live_words();
-            let block_words = tail / 64;
-            let mut out = vec![E::zero(); tail];
-            for (b, &w) in weights.iter().enumerate() {
-                if zero[b] {
-                    continue;
-                }
-                let base = b * block_words;
-                if base >= live {
-                    continue;
-                }
-                for lw in 0..block_words {
-                    let idx = base + lw;
-                    if idx >= live {
-                        break;
-                    }
-                    let mut word = words[idx];
-                    while word != 0 {
-                        let bit = word.trailing_zeros() as usize;
-                        out[lw * 64 + bit] += w;
-                        word &= word - 1;
-                    }
-                }
-            }
-            out
-        };
-
-        let blocks = 512_usize;
-        let weights: Vec<E> = (0..blocks)
-            .map(|j| {
-                let c0 = if j % 17 == 0 {
-                    MODULUS - 1
-                } else {
-                    ((j as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15) ^ 0x1234_5678) % MODULUS
-                };
-                let c1 = if j % 19 == 0 {
-                    MODULUS - 2
-                } else {
-                    ((j as u64).wrapping_mul(0xbf58_476d_1ce4_e5b9) ^ 0x8765_4321) % MODULUS
-                };
-                E::new(F::from_u64(c0), F::from_u64(c1))
-            })
-            .collect();
-
-        // Cover live slice counts 1, 117, 282, 283 and tail lengths both below, equal to,
-        // and not a multiple of SUB_TILE (1024) and MACRO_TILE (16384).
-        for (live_slices, tail, mid_block_cut) in [
-            (1_usize, 17_472_usize, false),
-            (117, 16_448, false),
-            (282, 1_088, true),
-            (283, 16_384, false),
-            (283, 17_472, true),
-        ] {
-            let words_per_block = tail / 64;
-            let mut words = vec![0_u64; blocks * words_per_block];
-            let mut zero = vec![true; blocks];
-            for b in 0..live_slices {
-                zero[b] = false;
-                if b == 0 {
-                    words[b * words_per_block..(b + 1) * words_per_block].fill(u64::MAX);
-                } else if b % 23 != 0 {
-                    // Leave `b % 23 == 0` slices all-zero while marked non-zero in `zero`.
-                    for w in 0..words_per_block {
-                        words[b * words_per_block + w] = ((b as u64 + 1)
-                            .wrapping_mul(0x9e37_79b9_7f4a_7c15))
-                            ^ ((w as u64 + 5).wrapping_mul(0xbf58_476d_1ce4_e5b9))
-                            ^ 0xa5a5_5a5a_f0f0_0f0f;
-                    }
-                }
-            }
-            let live_words = if mid_block_cut {
-                live_slices * words_per_block - (words_per_block / 2).max(1)
-            } else {
-                live_slices * words_per_block
-            };
-            words[live_words..].fill(0);
-            let bits = PackedBits::from_words_zero_above(words, blocks * tail, live_words).unwrap();
-            let expected = portable_ref(&bits, &weights, &zero, tail);
-            let actual = materialize_parallel(&bits, &weights, &zero).unwrap();
-            assert_eq!(
-                actual, expected,
-                "live_slices={live_slices} tail={tail} mid_block_cut={mid_block_cut}"
-            );
-        }
-    }
-}
-
-#[cfg(target_arch = "x86_64")]
-#[test]
-fn materialize_override_controls_dispatch_and_portable_fallback() {
-    let tail = 128_usize;
-    let weights = [
-        E::new(F::from_u64(11), F::from_u64(13)),
-        E::new(F::from_u64(17), F::from_u64(19)),
-    ];
-    let bytes: Vec<u8> = (0..weights.len() * tail)
-        .map(|i| u8::from((i * 7 + 3) % 5 < 2))
+/// Fill `live_blocks` blocks except those marked `zero`, up to `live_words`.
+fn sparse_bits(blocks: usize, tail: usize, live_words: usize, zero: &[bool]) -> PackedBits {
+    let block_words = tail / 64;
+    let words = (0..blocks * block_words)
+        .map(|i| match i / block_words {
+            b if i >= live_words || zero[b] => 0,
+            0 => u64::MAX,
+            _ => mix(i as u64),
+        })
         .collect();
-    let bits = PackedBits::from_bytes(&bytes).unwrap();
-    let zero = [false, false];
+    PackedBits::from_words_zero_above(words, blocks * tail, live_words).unwrap()
+}
 
-    match std::env::var("DOVETAIL_BIT_TEST_MATERIALIZE")
-        .ok()
-        .as_deref()
-    {
-        Some("portable") => {
-            assert!(
-                !materialize_selected(),
-                "forced portable should disable SIMD materialization"
+#[test]
+fn every_level_skips_zero_blocks() {
+    for blocks in [1_usize, 2, 4, 8, 128, 256, 512] {
+        let tail = 576;
+        let live_blocks = (blocks * 3 / 4).max(1);
+        let zero: Vec<bool> = (0..blocks)
+            .map(|b| b >= live_blocks || (blocks > 1 && b % 5 == 0))
+            .collect();
+        let bits = sparse_bits(blocks, tail, live_blocks * tail / 64, &zero);
+        for mode in 0..3 {
+            check(
+                &bits,
+                &weights(blocks, mode),
+                &zero,
+                &format!("blocks={blocks} mode={mode}"),
             );
-            assert!(
-                materialize(&bits, &weights, tail).is_none(),
-                "forced portable materialize must return None on a valid shape"
-            );
-            assert!(
-                materialize_parallel(&bits, &weights, &zero).is_none(),
-                "forced portable materialize_parallel must return None on a valid shape"
-            );
-            // Verify direct portable weighted bit sum on the same input.
-            let direct: Vec<E> = (0..tail)
-                .map(|i| {
-                    weights.iter().enumerate().fold(E::zero(), |sum, (j, &w)| {
-                        if bytes[j * tail + i] == 1 {
-                            sum + w
-                        } else {
-                            sum
-                        }
-                    })
-                })
-                .collect();
-            let got: Vec<E> = (0..tail)
-                .map(|i| {
-                    let mut acc = E::zero();
-                    for (j, &w) in weights.iter().enumerate() {
-                        if (bits.words()[j * (tail / 64) + i / 64] >> (i % 64)) & 1 == 1 {
-                            acc += w;
-                        }
-                    }
-                    acc
-                })
-                .collect();
-            assert_eq!(got, direct);
         }
-        #[cfg(target_arch = "x86_64")]
-        Some("avx2") if std::is_x86_feature_detected!("avx2") => {
-            assert!(materialize_selected(), "forced avx2 should select SIMD");
-            assert!(materialize(&bits, &weights, tail).is_some());
-            assert!(materialize_parallel(&bits, &weights, &zero).is_some());
+    }
+    let bits = PackedBits::from_words_zero_above(vec![0; 16], 1024, 0).unwrap();
+    check(&bits, &weights(16, 0), &[true; 16], "all zero");
+}
+
+// Tails lie below, on and past the 1,024-value and 16,384-value tiles. Some
+// live ranges end inside a block, and blocks 23, 46, ... are zero without
+// being marked.
+#[test]
+fn every_level_matches_the_bitwise_model_on_macro_tile_edges() {
+    let blocks = 512;
+    for (live_blocks, tail, cut) in [
+        (1_usize, 17_472_usize, false),
+        (117, 16_448, false),
+        (282, 1_088, true),
+        (283, 16_384, false),
+        (283, 17_472, true),
+    ] {
+        let block_words = tail / 64;
+        let live_words = live_blocks * block_words - if cut { block_words / 2 } else { 0 };
+        let empty: Vec<bool> = (0..blocks)
+            .map(|b| b >= live_blocks || (b > 0 && b % 23 == 0))
+            .collect();
+        let bits = sparse_bits(blocks, tail, live_words, &empty);
+        let marked: Vec<bool> = (0..blocks).map(|b| b >= live_blocks).collect();
+        for mode in [1, 2] {
+            check(
+                &bits,
+                &weights(blocks, mode),
+                &marked,
+                &format!("live_blocks={live_blocks} tail={tail} mode={mode}"),
+            );
         }
-        _ => {}
     }
 }

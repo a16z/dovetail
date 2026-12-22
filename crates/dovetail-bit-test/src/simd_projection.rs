@@ -803,6 +803,7 @@ mod grid_tests {
             }
         }
     }
+    #[cfg(target_arch = "x86_64")]
     fn check_x86<const R: usize, const S: usize>() {
         // Slice offsets cover 8-byte-aligned inputs that are not necessarily
         // 32/64-byte aligned. Lengths straddle SIMD and 31-vector flush boundaries.
@@ -885,8 +886,14 @@ mod grid_tests {
         }
     }
 
+    #[cfg(target_arch = "x86_64")]
     #[test]
     fn x86_all_tiles_match_signed_scalar_with_unaligned_slices_and_tails() {
+        crate::x86_level::check_required(&[
+            ("avx2 grid", avx2_available()),
+            ("avx512 grid", avx512_available()),
+            ("avx512vl grid", avx512vl_available()),
+        ]);
         check_x86::<1, 1>();
         check_x86::<1, 2>();
         check_x86::<1, 4>();

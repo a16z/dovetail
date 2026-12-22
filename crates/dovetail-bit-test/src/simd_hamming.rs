@@ -1,52 +1,30 @@
 //! Four Hamming distances with one shared packed row load.
 
 #[cfg(target_arch = "x86_64")]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum X86HammingLevel {
-    Portable,
-    Avx2,
-    Avx512,
-}
+use crate::x86_level::{Dispatch, X86Level};
 
 #[cfg(target_arch = "x86_64")]
-fn x86_hamming_level() -> X86HammingLevel {
-    static LEVEL: std::sync::OnceLock<X86HammingLevel> = std::sync::OnceLock::new();
-    *LEVEL.get_or_init(|| {
-        let has_avx512 = std::arch::is_x86_feature_detected!("avx512f")
-            && std::arch::is_x86_feature_detected!("avx512vpopcntdq")
-            && std::arch::is_x86_feature_detected!("avx2");
-        let has_avx2 = std::arch::is_x86_feature_detected!("avx2");
-        match std::env::var("DOVETAIL_BIT_TEST_HAMMING").ok().as_deref() {
-            Some("portable") => X86HammingLevel::Portable,
-            Some("avx2") if has_avx2 => X86HammingLevel::Avx2,
-            Some("avx512") if has_avx512 => X86HammingLevel::Avx512,
-            _ => {
-                if has_avx512 {
-                    X86HammingLevel::Avx512
-                } else if has_avx2 {
-                    X86HammingLevel::Avx2
-                } else {
-                    X86HammingLevel::Portable
-                }
-            }
-        }
-    })
-}
+pub(crate) static X86_DISPATCH: Dispatch =
+    Dispatch::new("DOVETAIL_BIT_TEST_HAMMING", |level| match level {
+        X86Level::Portable => true,
+        X86Level::Avx2 => crate::simd_projection::avx2_available(),
+        X86Level::Avx512 => crate::simd_projection::avx512_available(),
+    });
 
 /// Copy `src` into `dst` and return the total bit popcount of `src` in one pass.
 pub(crate) fn copy_and_popcount(src: &[u64], dst: &mut [u64]) -> u64 {
     assert_eq!(src.len(), dst.len());
     #[cfg(target_arch = "x86_64")]
-    match x86_hamming_level() {
-        X86HammingLevel::Avx512 => {
-            // SAFETY: features verified by `x86_hamming_level`; equal slice lengths asserted above.
+    match X86_DISPATCH.level() {
+        X86Level::Avx512 => {
+            // SAFETY: features verified by `X86_DISPATCH.level()`; equal slice lengths asserted above.
             return unsafe { copy_and_popcount_avx512(src, dst) };
         }
-        X86HammingLevel::Avx2 => {
-            // SAFETY: AVX2 verified by `x86_hamming_level`; equal slice lengths asserted above.
+        X86Level::Avx2 => {
+            // SAFETY: AVX2 verified by `X86_DISPATCH.level()`; equal slice lengths asserted above.
             return unsafe { copy_and_popcount_avx2(src, dst) };
         }
-        X86HammingLevel::Portable => {}
+        X86Level::Portable => {}
     }
     #[cfg(target_arch = "aarch64")]
     {
@@ -65,16 +43,16 @@ pub(crate) fn copy_and_popcount(src: &[u64], dst: &mut [u64]) -> u64 {
 /// Return the total bit popcount of `src`.
 pub(crate) fn popcount_words(src: &[u64]) -> u64 {
     #[cfg(target_arch = "x86_64")]
-    match x86_hamming_level() {
-        X86HammingLevel::Avx512 => {
-            // SAFETY: features verified by `x86_hamming_level`.
+    match X86_DISPATCH.level() {
+        X86Level::Avx512 => {
+            // SAFETY: features verified by `X86_DISPATCH.level()`.
             return unsafe { popcount_words_avx512(src) };
         }
-        X86HammingLevel::Avx2 => {
-            // SAFETY: AVX2 verified by `x86_hamming_level`.
+        X86Level::Avx2 => {
+            // SAFETY: AVX2 verified by `X86_DISPATCH.level()`.
             return unsafe { popcount_words_avx2(src) };
         }
-        X86HammingLevel::Portable => {}
+        X86Level::Portable => {}
     }
     #[cfg(target_arch = "aarch64")]
     {
@@ -184,26 +162,26 @@ pub(crate) fn accumulate_tile_pairs(
     counts: &mut [u64],
 ) -> bool {
     #[cfg(target_arch = "x86_64")]
-    match x86_hamming_level() {
-        X86HammingLevel::Avx512 => {
+    match X86_DISPATCH.level() {
+        X86Level::Avx512 => {
             assert!(buffer.len() >= blocks * tile && len <= tile);
             assert!(counts.len() >= blocks * blocks);
-            // SAFETY: feature detection checked by `x86_hamming_level`; bounds checked above.
+            // SAFETY: feature detection checked by `X86_DISPATCH.level()`; bounds checked above.
             unsafe {
                 accumulate_tile_pairs_avx512(buffer, blocks, tile, len, counts);
             }
             return true;
         }
-        X86HammingLevel::Avx2 => {
+        X86Level::Avx2 => {
             assert!(buffer.len() >= blocks * tile && len <= tile);
             assert!(counts.len() >= blocks * blocks);
-            // SAFETY: AVX2 checked by `x86_hamming_level`; bounds checked above.
+            // SAFETY: AVX2 checked by `X86_DISPATCH.level()`; bounds checked above.
             unsafe {
                 accumulate_tile_pairs_avx2(buffer, blocks, tile, len, counts);
             }
             return true;
         }
-        X86HammingLevel::Portable => {}
+        X86Level::Portable => {}
     }
     #[cfg(target_arch = "aarch64")]
     {
@@ -791,10 +769,10 @@ fn xor_many_x86<const R: usize>(a: &[u64], partners: [&[u64]; R]) -> Option<[u64
     assert!((a.len() as u128) * 64 <= u128::from(u64::MAX));
     // SAFETY: feature detection gates each kernel; shape and bounds checked above.
     unsafe {
-        match x86_hamming_level() {
-            X86HammingLevel::Avx512 => return Some(xor_many_avx512(a, partners)),
-            X86HammingLevel::Avx2 => return Some(xor_many_avx2(a, partners)),
-            X86HammingLevel::Portable => {}
+        match X86_DISPATCH.level() {
+            X86Level::Avx512 => return Some(xor_many_avx512(a, partners)),
+            X86Level::Avx2 => return Some(xor_many_avx2(a, partners)),
+            X86Level::Portable => {}
         }
     }
     None
