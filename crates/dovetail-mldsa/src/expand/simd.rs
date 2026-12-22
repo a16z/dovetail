@@ -1,8 +1,10 @@
-//! SIMD-accelerated `RejNTTPoly` block extraction (`write_ntt_block`).
+//! The rejection step of `RejNTTPoly` on one SHAKE128 rate block.
 //!
-//! Extracts 56 little-endian 23-bit candidates from one 168-byte SHAKE128 rate
-//! block (`[u64; 21]`) and writes those strictly below `Q = 8_380_417` in
-//! stream order.
+//! A block of 168 bytes, held as 21 state words, has 56 little-endian
+//! candidates of three bytes, of which bit 23 is not read. Every form writes
+//! the candidates below `Q = 8_380_417` in stream order and returns their
+//! number: NEON on `aarch64` builds that enable it, AVX-512 or AVX2 on
+//! `x86_64` CPUs that have them, and the walk over the words elsewhere.
 
 use super::{BLOCK_CANDIDATES, RATE_WORDS};
 use crate::params::Q;
@@ -76,10 +78,40 @@ pub(super) fn write_ntt_block_scalar(
     count
 }
 
+/// One form of the rejection step, with the name that a failure prints.
+#[cfg(test)]
+pub(super) type Form = (
+    String,
+    Box<dyn Fn(&mut [i32; BLOCK_CANDIDATES], &[u64; RATE_WORDS]) -> usize>,
+);
+
+/// Every form that this build holds and this CPU can run, the walk over the
+/// words included.
+#[cfg(test)]
+pub(super) fn forms() -> Vec<Form> {
+    #[cfg(all(target_arch = "x86_64", target_endian = "little"))]
+    return x86::forms();
+    #[cfg(not(all(target_arch = "x86_64", target_endian = "little")))]
+    return vec![
+        ("portable".into(), Box::new(write_ntt_block_scalar)),
+        #[cfg(all(
+            target_arch = "aarch64",
+            target_feature = "neon",
+            target_endian = "little"
+        ))]
+        (
+            "NEON".into(),
+            // SAFETY: the `cfg` gate enables NEON for the whole build.
+            Box::new(|accepted, words| unsafe { neon::write_ntt_block(accepted, words) }),
+        ),
+    ];
+}
+
 #[cfg(all(target_arch = "x86_64", target_endian = "little"))]
 mod x86 {
     use super::{write_ntt_block_scalar, BLOCK_CANDIDATES, RATE_WORDS};
     use crate::params::Q;
+    use crate::x86_level::{Dispatcher, Level};
     use std::arch::x86_64::{
         __m128i, __m256i, __m512i, _mm256_and_si256, _mm256_castsi256_ps, _mm256_cmpgt_epi32,
         _mm256_cmplt_epu32_mask, _mm256_loadu_si256, _mm256_mask_compressstoreu_epi32,
@@ -89,60 +121,61 @@ mod x86 {
         _mm512_permutexvar_epi8, _mm512_set1_epi32, _mm512_storeu_si512, _mm_loadu_si128,
         _mm_srli_si128,
     };
-    use std::sync::OnceLock;
 
     const _: () = assert!(RATE_WORDS * 8 == 168);
     const _: () = assert!(BLOCK_CANDIDATES == 56);
 
-    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-    enum Level {
-        Scalar,
-        Avx2,
-        Avx512Vbmi,
-    }
-
-    fn has_avx512vbmi() -> bool {
-        std::arch::is_x86_feature_detected!("avx512f")
-            && std::arch::is_x86_feature_detected!("avx512bw")
-            && std::arch::is_x86_feature_detected!("avx512vl")
-            && std::arch::is_x86_feature_detected!("avx512vbmi")
-    }
-
-    fn has_avx2() -> bool {
-        std::arch::is_x86_feature_detected!("avx2")
-    }
-
-    fn detect_level() -> Level {
-        if let Ok(forced) = std::env::var("DOVETAIL_MLDSA_EXPAND_SIMD") {
-            match forced.as_str() {
-                "scalar" => return Level::Scalar,
-                "avx2" if has_avx2() => return Level::Avx2,
-                "avx512" if has_avx512vbmi() => return Level::Avx512Vbmi,
-                _ => {}
-            }
-        }
-        if has_avx512vbmi() {
-            Level::Avx512Vbmi
-        } else if has_avx2() {
-            Level::Avx2
-        } else {
-            Level::Scalar
-        }
-    }
+    static KERNELS: Dispatcher = Dispatcher::new(
+        "DOVETAIL_MLDSA_EXPAND_SIMD",
+        || std::arch::is_x86_feature_detected!("avx2"),
+        || {
+            std::arch::is_x86_feature_detected!("avx512f")
+                && std::arch::is_x86_feature_detected!("avx512bw")
+                && std::arch::is_x86_feature_detected!("avx512vl")
+                && std::arch::is_x86_feature_detected!("avx512vbmi")
+        },
+    );
 
     #[inline]
     pub(super) fn write_ntt_block(
         accepted: &mut [i32; BLOCK_CANDIDATES],
         words: &[u64; RATE_WORDS],
     ) -> usize {
-        static LEVEL: OnceLock<Level> = OnceLock::new();
-        match *LEVEL.get_or_init(detect_level) {
-            // SAFETY: `detect_level` verified AVX-512F/BW/VL/VBMI support.
-            Level::Avx512Vbmi => unsafe { write_ntt_block_avx512vbmi(accepted, words) },
-            // SAFETY: `detect_level` verified AVX2 support.
+        // SAFETY: the dispatcher returns only levels that this CPU supports.
+        unsafe { write_ntt_block_at(KERNELS.level(), accepted, words) }
+    }
+
+    /// # Safety
+    /// The CPU must support `level` as [`KERNELS`] defines it.
+    #[inline]
+    unsafe fn write_ntt_block_at(
+        level: Level,
+        accepted: &mut [i32; BLOCK_CANDIDATES],
+        words: &[u64; RATE_WORDS],
+    ) -> usize {
+        match level {
+            // SAFETY: the caller guarantees AVX-512F, BW, VL and VBMI.
+            Level::Avx512 => unsafe { write_ntt_block_avx512vbmi(accepted, words) },
+            // SAFETY: the caller guarantees AVX2.
             Level::Avx2 => unsafe { write_ntt_block_avx2(accepted, words) },
-            Level::Scalar => write_ntt_block_scalar(accepted, words),
+            Level::Portable => write_ntt_block_scalar(accepted, words),
         }
+    }
+
+    /// The rejection step at every level that this CPU supports.
+    #[cfg(test)]
+    pub(super) fn forms() -> Vec<super::Form> {
+        KERNELS
+            .supported_levels()
+            .into_iter()
+            .map(|level| -> super::Form {
+                let write = move |accepted: &mut _, words: &_| {
+                    // SAFETY: `supported_levels` returns only levels that this CPU supports.
+                    unsafe { write_ntt_block_at(level, accepted, words) }
+                };
+                (format!("{level:?}"), Box::new(write))
+            })
+            .collect()
     }
 
     /// Unpack 16 × 3-byte candidates from bytes `0..48` of a 64-byte register
@@ -284,73 +317,6 @@ mod x86 {
             count
         }
     }
-
-    #[cfg(test)]
-    mod tests {
-        use super::*;
-
-        fn check_block(words: &[u64; RATE_WORDS]) {
-            let mut want = [0x5a5a_5a5a_i32; BLOCK_CANDIDATES];
-            let want_n = write_ntt_block_scalar(&mut want, words);
-
-            if has_avx2() {
-                let mut got = [0x5a5a_5a5a_i32; BLOCK_CANDIDATES];
-                // SAFETY: `has_avx2` verified AVX2 support.
-                let got_n = unsafe { write_ntt_block_avx2(&mut got, words) };
-                assert_eq!(got_n, want_n, "avx2 count mismatch");
-                assert_eq!(got, want, "avx2 output or untouched-tail mismatch");
-            }
-            if has_avx512vbmi() {
-                let mut got = [0x5a5a_5a5a_i32; BLOCK_CANDIDATES];
-                // SAFETY: `has_avx512vbmi` verified AVX-512F/BW/VL/VBMI support.
-                let got_n = unsafe { write_ntt_block_avx512vbmi(&mut got, words) };
-                assert_eq!(got_n, want_n, "avx512vbmi count mismatch");
-                assert_eq!(got, want, "avx512vbmi output or untouched-tail mismatch");
-            }
-        }
-
-        #[test]
-        fn simd_matches_scalar_on_boundary_and_random_blocks() {
-            // All-zero (all accepted) and all-0xff (all rejected).
-            check_block(&[0u64; RATE_WORDS]);
-            check_block(&[u64::MAX; RATE_WORDS]);
-
-            // Boundary triples around Q: Q-1, Q, Q+1, with and without bit 23 set.
-            let boundary_vals: [u32; 8] = [
-                0,
-                Q - 1,
-                Q,
-                Q + 1,
-                0x80_0000 | (Q - 1),
-                0x80_0000 | Q,
-                0x7f_ffff,
-                0xff_ffff,
-            ];
-            for shift in 0..8usize {
-                let mut bytes = [0u8; 168];
-                for i in 0..BLOCK_CANDIDATES {
-                    let v = boundary_vals[(i + shift) % boundary_vals.len()];
-                    bytes[3 * i] = v as u8;
-                    bytes[3 * i + 1] = (v >> 8) as u8;
-                    bytes[3 * i + 2] = (v >> 16) as u8;
-                }
-                let words: [u64; RATE_WORDS] = core::array::from_fn(|i| {
-                    u64::from_le_bytes(bytes[8 * i..8 * i + 8].try_into().unwrap())
-                });
-                check_block(&words);
-            }
-
-            // Pseudo-random blocks including sparse rejections.
-            let mut s = 0x1234_5678_9abc_def0_u64;
-            for _ in 0..128 {
-                let words: [u64; RATE_WORDS] = core::array::from_fn(|_| {
-                    s = s.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
-                    s
-                });
-                check_block(&words);
-            }
-        }
-    }
 }
 
 #[cfg(all(
@@ -411,58 +377,6 @@ mod neon {
                 }
             }
             count
-        }
-    }
-
-    #[cfg(test)]
-    mod tests {
-        use super::super::write_ntt_block_scalar;
-        use super::*;
-
-        #[test]
-        fn neon_matches_scalar_on_boundary_and_random_blocks() {
-            let check = |words: &[u64; RATE_WORDS]| {
-                let mut want = [0x5a5a_5a5a_i32; BLOCK_CANDIDATES];
-                let want_n = write_ntt_block_scalar(&mut want, words);
-                let mut got = [0x5a5a_5a5a_i32; BLOCK_CANDIDATES];
-                // SAFETY: NEON is enabled by the module `cfg`.
-                let got_n = unsafe { write_ntt_block(&mut got, words) };
-                assert_eq!(got_n, want_n);
-                assert_eq!(got, want);
-            };
-            check(&[0u64; RATE_WORDS]);
-            check(&[u64::MAX; RATE_WORDS]);
-            let boundary_vals: [u32; 8] = [
-                0,
-                Q - 1,
-                Q,
-                Q + 1,
-                0x80_0000 | (Q - 1),
-                0x80_0000 | Q,
-                0x7f_ffff,
-                0xff_ffff,
-            ];
-            for shift in 0..8usize {
-                let mut bytes = [0u8; 168];
-                for i in 0..BLOCK_CANDIDATES {
-                    let v = boundary_vals[(i + shift) % boundary_vals.len()];
-                    bytes[3 * i] = v as u8;
-                    bytes[3 * i + 1] = (v >> 8) as u8;
-                    bytes[3 * i + 2] = (v >> 16) as u8;
-                }
-                let words: [u64; RATE_WORDS] = core::array::from_fn(|i| {
-                    u64::from_le_bytes(bytes[8 * i..8 * i + 8].try_into().unwrap())
-                });
-                check(&words);
-            }
-            let mut s = 0x1234_5678_9abc_def0_u64;
-            for _ in 0..128 {
-                let words: [u64; RATE_WORDS] = core::array::from_fn(|_| {
-                    s = s.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
-                    s
-                });
-                check(&words);
-            }
         }
     }
 }

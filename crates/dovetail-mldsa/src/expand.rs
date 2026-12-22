@@ -367,26 +367,30 @@ fn start_stream(
 /// A shorter tail needs a buffer because the block may contain more
 /// accepted coefficients than the tail can hold.
 fn append_ntt_words(poly: &mut Coefficients, filled: &mut usize, words: &[u64; RATE_WORDS]) {
+    append_ntt_words_with(simd::write_ntt_block, poly, filled, words);
+}
+
+/// [`append_ntt_words`] with `write`, one form of the rejection step.
+#[inline]
+fn append_ntt_words_with(
+    write: impl Fn(&mut [i32; BLOCK_CANDIDATES], &[u64; RATE_WORDS]) -> usize,
+    poly: &mut Coefficients,
+    filled: &mut usize,
+    words: &[u64; RATE_WORDS],
+) {
     let tail = &mut poly[*filled..];
     if let Some(dst) = tail.first_chunk_mut::<BLOCK_CANDIDATES>() {
-        *filled += write_ntt_block(dst, words);
+        *filled += write(dst, words);
     } else {
         let mut accepted = [0_i32; BLOCK_CANDIDATES];
-        let take = write_ntt_block(&mut accepted, words).min(tail.len());
+        let take = write(&mut accepted, words).min(tail.len());
         tail[..take].copy_from_slice(&accepted[..take]);
         *filled += take;
     }
 }
 
-#[allow(unsafe_code)]
+#[allow(unsafe_code)] // Kernels compiled for CPU features, after their detection.
 mod simd;
-
-/// Write accepted candidates in stream order, leaving the rest of the
-/// destination untouched even if the last candidate is rejected.
-#[inline]
-fn write_ntt_block(accepted: &mut [i32; BLOCK_CANDIDATES], words: &[u64; RATE_WORDS]) -> usize {
-    simd::write_ntt_block(accepted, words)
-}
 
 /// The walk over the bytes of one rate block, candidate by candidate: the
 /// rule that `append_ntt_words` is compared with.

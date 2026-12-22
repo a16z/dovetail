@@ -499,20 +499,25 @@ fn rate_words(block: &[u8; SHAKE128_RATE_BYTES]) -> [u64; RATE_WORDS] {
     })
 }
 
-/// The parse of the state words against the walk over the bytes: the
-/// same coefficients and the same count, from an empty polynomial, from
-/// one that a block completes at every place, and from a full one.
+/// Every form of the parse of the state words against the walk over the
+/// bytes: the same coefficients, the same count and nothing written past
+/// them, from an empty polynomial, from one that a block completes at every
+/// place, and from a full one.
 #[test]
 fn the_parse_of_state_words_matches_the_walk_over_the_bytes_of_a_block() {
+    let forms = simd::forms();
     let check = |block: &[u8; SHAKE128_RATE_BYTES]| {
         for start in (0..=256).filter(|start| *start < 2 || *start >= 199) {
             let mut expected = Poly { c: [-1; 256] };
-            let mut poly = Poly { c: [-1; 256] };
-            let (mut expected_filled, mut filled) = (start, start);
+            let mut expected_filled = start;
             append_ntt_block(&mut expected, &mut expected_filled, block);
-            append_ntt_words(&mut poly.c, &mut filled, &rate_words(block));
-            assert_eq!(filled, expected_filled);
-            assert_eq!(poly.c, expected.c);
+            for (name, write) in &forms {
+                let mut poly = Poly { c: [-1; 256] };
+                let mut filled = start;
+                append_ntt_words_with(write, &mut poly.c, &mut filled, &rate_words(block));
+                assert_eq!(filled, expected_filled, "{name} count from {start}");
+                assert_eq!(poly.c, expected.c, "{name} coefficients from {start}");
+            }
         }
     };
     let set = |block: &mut [u8; SHAKE128_RATE_BYTES], place: usize, value: u32| {
@@ -544,6 +549,19 @@ fn the_parse_of_state_words_matches_the_walk_over_the_bytes_of_a_block() {
             // The place alone among rejected candidates.
             let mut block = [0xff; SHAKE128_RATE_BYTES];
             set(&mut block, place, value);
+            check(&block);
+        }
+    }
+    // Every pattern of accepted and rejected candidates in each group of
+    // eight that a vector holds, with the ends of the rule as the values.
+    for group in 0..BLOCK_CANDIDATES / 8 {
+        for pattern in 0..256_u32 {
+            let mut block = [0; SHAKE128_RATE_BYTES];
+            for place in 0..BLOCK_CANDIDATES {
+                let accepted = place / 8 != group || (pattern >> (place % 8)) & 1 == 1;
+                let value = if accepted { q - 1 - place as u32 } else { q };
+                set(&mut block, place, value);
+            }
             check(&block);
         }
     }
