@@ -18,15 +18,17 @@
 macro_rules! narrow_kernels {
     ($module:ident, $features:literal) => {
         pub mod $module {
+            #[cfg(test)]
+            use core::arch::x86_64::_mm_loadu_si128;
             use core::arch::x86_64::{
-                __m128i, _mm_clmulepi64_si128, _mm_loadl_epi64, _mm_loadu_si128, _mm_set1_epi64x,
+                __m128i, _mm_clmulepi64_si128, _mm_loadl_epi64, _mm_set1_epi64x,
                 _mm_setzero_si128, _mm_storeu_si128, _mm_unpacklo_epi32, _mm_unpacklo_epi64,
                 _mm_xor_si128,
             };
 
-            use super::super::{
-                embed_portable, SkipAcc, BLOCK_WORDS, FIELD_WORDS, MIXED_PADDED, PACKS, RMFE,
-            };
+            #[cfg(test)]
+            use super::super::{SkipAcc, FIELD_WORDS, MIXED_PADDED};
+            use super::super::{embed_portable, BLOCK_WORDS, PACKS, RMFE};
 
             /// The 32 packs of a block position, embedded by the byte tables.
             #[inline]
@@ -85,6 +87,7 @@ macro_rules! narrow_kernels {
             /// A pair of patterns is one register: entry `2 * lane` of a run of eight goes to
             /// lane `lane` of the run's first accumulator and entry `2 * lane + 1` to that lane
             /// of its second, as [`SkipAcc::get`] reads them.
+            #[cfg(test)]
             #[inline]
             #[target_feature(enable = $features)]
             pub unsafe fn skip_row(
@@ -144,7 +147,7 @@ narrow_kernels!(pclmul, "pclmulqdq");
 /// 256-bit `vpclmulqdq` fast paths for `products` and `skip_row`.
 pub mod avx2 {
     use core::arch::x86_64::{
-        __m128i, __m256i, _mm256_and_si256, _mm256_broadcastsi128_si256, _mm256_clmulepi64_epi128,
+        __m128i, _mm256_and_si256, _mm256_broadcastsi128_si256, _mm256_clmulepi64_epi128,
         _mm256_cvtepu32_epi64, _mm256_loadu_si256, _mm256_permute2x128_si256,
         _mm256_permute4x64_epi64, _mm256_set1_epi64x, _mm256_set1_epi8, _mm256_setr_epi8,
         _mm256_setzero_si256, _mm256_shuffle_epi8, _mm256_srli_epi16, _mm256_storeu_si256,
@@ -154,7 +157,9 @@ pub mod avx2 {
         _mm_unpacklo_epi32, _mm_unpacklo_epi64, _mm_xor_si128,
     };
 
-    use super::super::{SkipAcc, BLOCK_WORDS, FIELD_WORDS, MIXED_PADDED, PACKS, RMFE};
+    #[cfg(test)]
+    use super::super::{SkipAcc, FIELD_WORDS, MIXED_PADDED};
+    use super::super::{BLOCK_WORDS, PACKS, RMFE};
 
     /// Byte `k` of the embedding of each nibble of a pack: table `4 * k + n` is nibble `n`.
     static NIBBLES: [[u8; 16]; 12] = {
@@ -318,6 +323,7 @@ pub mod avx2 {
     }
 
     /// One row of five positions using 128-bit `pclmulqdq`.
+    #[cfg(test)]
     #[inline]
     #[target_feature(enable = "avx2,pclmulqdq")]
     pub unsafe fn skip_row(
@@ -361,72 +367,25 @@ pub mod avx2 {
             }
         }
     }
-
-    /// One row of five positions using 256-bit `vpclmulqdq` (4 packs/iter).
-    #[inline]
-    #[target_feature(enable = "avx2,vpclmulqdq")]
-    pub unsafe fn skip_row_vpclmul(
-        acc: &mut SkipAcc,
-        e: &[[u32; MIXED_PADDED]; 5],
-        weights: [&[u64; FIELD_WORDS]; 5],
-    ) {
-        // SAFETY: MIXED_PADDED is a multiple of eight; each sub covers 4 u32s (2 u128s per lane).
-        unsafe {
-            let mut w = [[_mm256_setzero_si256(); FIELD_WORDS]; 5];
-            for (wide, weight) in w.iter_mut().zip(weights) {
-                for (lane, &word) in wide.iter_mut().zip(weight) {
-                    *lane = _mm256_set1_epi64x(word.cast_signed());
-                }
-            }
-            for run in 0..MIXED_PADDED / 8 {
-                for sub in 0..2 {
-                    let mut z = [_mm256_setzero_si256(); 5];
-                    for (packs, position) in z.iter_mut().zip(e) {
-                        *packs = _mm256_cvtepu32_epi64(_mm_loadu_si128(
-                            position.as_ptr().add(8 * run + 4 * sub).cast(),
-                        ));
-                    }
-                    let mut sums = [[_mm256_setzero_si256(); 2]; FIELD_WORDS];
-                    for x in 0..5 {
-                        let (zb, zc) = (z[(x + 1) % 5], z[(x + 2) % 5]);
-                        let even = _mm256_clmulepi64_epi128::<0x00>(zb, zc);
-                        let odd = _mm256_clmulepi64_epi128::<0x11>(zb, zc);
-                        for (sum, &weight) in sums.iter_mut().zip(&w[x]) {
-                            sum[0] = _mm256_xor_si256(
-                                sum[0],
-                                _mm256_clmulepi64_epi128::<0x00>(even, weight),
-                            );
-                            sum[1] = _mm256_xor_si256(
-                                sum[1],
-                                _mm256_clmulepi64_epi128::<0x00>(odd, weight),
-                            );
-                        }
-                    }
-                    for (half, sum) in acc.0.iter_mut().zip(&sums) {
-                        for (lanes, &value) in half[2 * run..][..2].iter_mut().zip(sum) {
-                            #[allow(clippy::cast_ptr_alignment)]
-                            let p = lanes.0.as_mut_ptr().add(2 * sub).cast::<__m256i>();
-                            _mm256_storeu_si256(p, _mm256_xor_si256(_mm256_loadu_si256(p), value));
-                        }
-                    }
-                }
-            }
-        }
-    }
 }
 
 /// The kernels on 512-bit registers.
 pub mod avx512 {
+    #[cfg(test)]
+    use core::arch::x86_64::{
+        _mm512_load_si512, _mm512_setzero_si512, _mm512_store_si512, _mm512_ternarylogic_epi64,
+    };
     use core::arch::x86_64::{
         __m512i, _mm256_loadu_si256, _mm512_and_si512, _mm512_clmulepi64_epi128,
-        _mm512_cvtepu32_epi64, _mm512_gf2p8affine_epi64_epi8, _mm512_load_si512,
-        _mm512_loadu_si512, _mm512_or_si512, _mm512_permutex2var_epi64, _mm512_set1_epi16,
-        _mm512_set1_epi64, _mm512_setr_epi64, _mm512_setzero_si512, _mm512_slli_epi16,
-        _mm512_srli_epi16, _mm512_store_si512, _mm512_storeu_si512, _mm512_ternarylogic_epi64,
-        _mm512_unpackhi_epi16, _mm512_unpacklo_epi16, _mm512_unpacklo_epi64, _mm512_xor_si512,
+        _mm512_cvtepu32_epi64, _mm512_gf2p8affine_epi64_epi8, _mm512_loadu_si512, _mm512_or_si512,
+        _mm512_permutex2var_epi64, _mm512_set1_epi16, _mm512_set1_epi64, _mm512_setr_epi64,
+        _mm512_slli_epi16, _mm512_srli_epi16, _mm512_storeu_si512, _mm512_unpackhi_epi16,
+        _mm512_unpacklo_epi16, _mm512_unpacklo_epi64, _mm512_xor_si512,
     };
 
-    use super::super::{Lanes, SkipAcc, BLOCK_WORDS, FIELD_WORDS, MIXED_PADDED, PACKS, RMFE};
+    #[cfg(test)]
+    use super::super::{Lanes, SkipAcc, FIELD_WORDS, MIXED_PADDED};
+    use super::super::{BLOCK_WORDS, PACKS, RMFE};
 
     /// The matrices sending a pack's low and high byte to each byte of its embedding. An affine
     /// byte map reads output bit `t` off matrix byte `7 - t`.
@@ -546,6 +505,7 @@ pub mod avx512 {
         }
     }
 
+    #[cfg(test)]
     #[inline]
     #[target_feature(enable = "avx512f,avx512bw,vpclmulqdq,gfni,pclmulqdq")]
     unsafe fn add(acc: &mut Lanes, x: __m512i) {
@@ -560,6 +520,7 @@ pub mod avx512 {
     /// One row of five positions: for every pattern,
     /// `acc[p] += sum over x of weights[x] * e[x + 1][p] * e[x + 2][p]`. The accumulators of a
     /// run of patterns stay in registers across the row.
+    #[cfg(test)]
     #[inline]
     #[target_feature(enable = "avx512f,avx512bw,vpclmulqdq,gfni,pclmulqdq")]
     pub unsafe fn skip_row(

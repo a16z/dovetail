@@ -10,6 +10,9 @@ type Planes<'a> = (&'a [u64], &'a [u64]);
 type PlanesMut<'a> = (&'a mut [u64], &'a mut [u64]);
 type FoldRowGroups = unsafe fn(&[u64], usize, &FoldTables, [PlanesMut<'_>; GROUPS_PER_BLOCK]);
 type FoldRowPlanes = unsafe fn(PlanesMut<'_>, Planes<'_>, Planes<'_>, F, usize);
+type Fold4RowPlanes = unsafe fn(PlanesMut<'_>, [Planes<'_>; 4], [F; 3], usize);
+type ChiRowQuadDickson =
+    unsafe fn(&mut [Unreduced; 8], &mut [Unreduced; 4], &DicksonRowTile, [Planes<'_>; 4]);
 type ChiLaneDots = unsafe fn(
     &mut Unreduced,
     &mut Unreduced,
@@ -30,7 +33,9 @@ struct Kernels {
     name: &'static str,
     fold_row_groups: FoldRowGroups,
     fold_row_planes: FoldRowPlanes,
+    fold4_row_planes: Fold4RowPlanes,
     chi_lane_dots: ChiLaneDots,
+    chi_row_quad_dickson: ChiRowQuadDickson,
 }
 
 /// The kernels of every x86-64 level this CPU supports. The `pclmul` ones are also those of the
@@ -53,12 +58,21 @@ fn arch_kernels() -> Vec<Kernels> {
                     fold_row_planes: |dst, lo, hi, rho, len| unsafe {
                         x86::fold_row_planes($level, dst, lo, hi, rho, len);
                     },
+                    // SAFETY: only supported levels are returned, and the tests pass `len` words
+                    // in every plane.
+                    fold4_row_planes: |dst, rows, w, len| unsafe {
+                        x86::fold4_row_planes($level, dst, rows, w, len);
+                    },
                     // SAFETY: only supported levels are returned, and the tests pass `width`
                     // words in every plane.
                     chi_lane_dots: |z, i, e, w, c, a0, a1, b0, b1, kappa, width, direct| unsafe {
                         x86::chi_lane_dots(
                             $level, z, i, e, w, c, a0, a1, b0, b1, kappa, width, direct,
                         );
+                    },
+                    // SAFETY: only supported levels are returned, and the tests pass whole rows.
+                    chi_row_quad_dickson: |acc, sq_acc, tile, rows| unsafe {
+                        x86::chi_row_quad_dickson($level, acc, sq_acc, tile, rows);
                     },
                 },
             )
@@ -89,7 +103,9 @@ fn arch_kernels() -> Vec<Kernels> {
             neon::fold_keccak_row_groups_neon(block, start, &tables.bytes, dst);
         },
         fold_row_planes: fold_row_planes_portable,
+        fold4_row_planes: fold4_row_planes_portable,
         chi_lane_dots: chi_lane_dots_portable,
+        chi_row_quad_dickson: chi_row_quad_dickson_portable,
     }]
 }
 
@@ -104,13 +120,17 @@ fn kernels() -> Vec<Kernels> {
             name: "portable",
             fold_row_groups: fold_keccak_row_groups_portable,
             fold_row_planes: fold_row_planes_portable,
+            fold4_row_planes: fold4_row_planes_portable,
             chi_lane_dots: chi_lane_dots_portable,
+            chi_row_quad_dickson: chi_row_quad_dickson_portable,
         },
         Kernels {
             name: "dispatched",
             fold_row_groups: fold_keccak_row_groups,
             fold_row_planes,
+            fold4_row_planes,
             chi_lane_dots,
+            chi_row_quad_dickson,
         },
     ];
     kernels.extend(arch_kernels());
@@ -323,4 +343,114 @@ fn a_start_whose_word_index_overflows_is_refused() {
         usize::MAX / BLOCK_WORDS + 1,
         ROW_BITS,
     );
+}
+
+#[test]
+fn every_form_fold4_matches_the_bitwise_field() {
+    let mut rng = Rng::new(7793);
+    let kernels = kernels();
+    for n in (0..=17).chain([63, 64, 65, 320]) {
+        let lo: [Vec<u64>; 4] = std::array::from_fn(|_| (0..n).map(|_| rng.next_u64()).collect());
+        let hi: [Vec<u64>; 4] = std::array::from_fn(|_| (0..n).map(|_| rng.next_u64()).collect());
+        let rows: [Planes<'_>; 4] = std::array::from_fn(|i| (lo[i].as_slice(), hi[i].as_slice()));
+        let w: [F; 3] = std::array::from_fn(|_| rng.ext());
+        let wb = w.map(|x| element(x.limbs()));
+        let expected: Vec<u128> = (0..n)
+            .map(|j| {
+                let r = rows.map(|p| entry(p, j));
+                r[0] ^ mul(r[0] ^ r[1], wb[0])
+                    ^ mul(r[0] ^ r[2], wb[1])
+                    ^ mul(r[0] ^ r[3], wb[2])
+            })
+            .collect();
+        for kernel in &kernels {
+            let (mut d_lo, mut d_hi) = (vec![0u64; n], vec![0u64; n]);
+            // SAFETY: `kernels` returns forms this CPU runs, and every plane holds `n` words.
+            unsafe { (kernel.fold4_row_planes)((&mut d_lo, &mut d_hi), rows, w, n) };
+            let got: Vec<u128> = (0..n).map(|j| entry((&d_lo, &d_hi), j)).collect();
+            assert_eq!(got, expected, "{}: fold4 of {n}", kernel.name);
+        }
+    }
+}
+
+#[test]
+fn every_form_dickson_quad_matches_scalar_relation_and_zero_weight_falls_back() {
+    use crate::keccak::{along, BITS};
+
+    let mut rng = Rng::new(7817);
+    let kappa = rng.ext();
+    let weights: Vec<F> = (0..BITS).map(|_| rng.ext()).collect();
+    let plan = DicksonPlan::try_new(&weights, kappa).expect("random weights are nonzero");
+
+    // Verify zero-weight fallback returns `None` when any w0, w1, or w4 is zero.
+    for lane in [0usize, 1, 4] {
+        let mut zeroed = weights.clone();
+        zeroed[lane * LANE_BITS + 17] = F::ZERO;
+        assert!(DicksonPlan::try_new(&zeroed, kappa).is_none());
+    }
+
+    let rows_f: [Vec<F>; 4] = std::array::from_fn(|_| (0..BITS).map(|_| rng.ext()).collect());
+    let rows_lo: [Vec<u64>; 4] =
+        std::array::from_fn(|i| rows_f[i].iter().map(|v| v.c0).collect());
+    let rows_hi: [Vec<u64>; 4] =
+        std::array::from_fn(|i| rows_f[i].iter().map(|v| v.c1).collect());
+
+    let rel_f = |t: &[F]| -> F {
+        (0..BITS)
+            .map(|j| {
+                (weights[j] * (kappa + t[along(j, 1)]) + kappa * weights[along(j, 2)])
+                    * t[along(j, 2)]
+            })
+            .sum()
+    };
+    let rel_q = |t: &[F]| -> F {
+        (0..BITS)
+            .map(|j| weights[j] * t[along(j, 1)] * t[along(j, 2)])
+            .sum()
+    };
+    let xor_rows = |a: &[F], b: &[F]| -> Vec<F> { a.iter().zip(b).map(|(&x, &y)| x + y).collect() };
+    let r01 = xor_rows(&rows_f[0], &rows_f[1]);
+    let r23 = xor_rows(&rows_f[2], &rows_f[3]);
+    let r02 = xor_rows(&rows_f[0], &rows_f[2]);
+    let r13 = xor_rows(&rows_f[1], &rows_f[3]);
+    let r0123 = xor_rows(&r01, &r23);
+    let expected = [
+        rel_f(&rows_f[0]),
+        rel_q(&r01),
+        rel_f(&rows_f[2]),
+        rel_q(&r23),
+        rel_f(&rows_f[1]),
+        rel_q(&r02),
+        rel_q(&r13),
+        rel_q(&r0123),
+    ];
+
+    for kernel in kernels() {
+        let mut acc = [Unreduced::ZERO; 8];
+        let mut sq_acc = [Unreduced::ZERO; 4];
+        for r in 0..KECCAK_ROWS {
+            let start = r * ROW_BITS;
+            let row_slices: [Planes<'_>; 4] = std::array::from_fn(|i| {
+                (
+                    &rows_lo[i][start..start + ROW_BITS],
+                    &rows_hi[i][start..start + ROW_BITS],
+                )
+            });
+            // SAFETY: `kernels` returns forms this CPU runs, and every slice has `ROW_BITS` words.
+            unsafe {
+                (kernel.chi_row_quad_dickson)(&mut acc, &mut sq_acc, &plan.rows[r], row_slices);
+            }
+        }
+        let mut got = acc.map(Unreduced::reduce);
+        let sq = sq_acc.map(|s| s.reduce().square());
+        got[0] += sq[0] + plan.delta;
+        got[1] += sq[0] + sq[1];
+        got[2] += sq[2] + plan.delta;
+        got[3] += sq[2] + sq[3];
+        got[4] += sq[1] + plan.delta;
+        got[5] += sq[0] + sq[2];
+        got[6] += sq[1] + sq[3];
+        got[7] += sq[0] + sq[1] + sq[2] + sq[3];
+        assert_eq!(got, expected, "{}: dickson quad sums", kernel.name);
+    }
 }
