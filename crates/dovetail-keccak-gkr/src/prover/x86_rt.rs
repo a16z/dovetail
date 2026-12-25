@@ -11,11 +11,10 @@ use super::{
     DIGIT_BITS, GROUP_PAYLOAD_BITS, GROUP_PAYLOAD_WORDS, PAYLOADS, PRODUCT_STORAGE_BITS,
     SKIP_SUM_WORDS,
 };
-use crate::basis::{carry, Element, PolyEval, PowerBasis};
+use crate::basis::{Element, PolyEval, PowerBasis};
 use crate::kernels::x86_rt as rt;
 use crate::kernels::{
-    extend, mixed_points, mixed_slot, SkipAcc, GROUP, GROUPS_PER_BLOCK, MIXED, MIXED_PADDED, PACKS,
-    SKIP, TERNARY,
+    mixed_points, mixed_slot, GROUP, GROUPS_PER_BLOCK, MIXED, PACKS, SKIP, TERNARY,
 };
 use crate::primitives::field::{Unreduced, F, FIELD_BITS, FIELD_WORDS, WORD_BITS};
 use crate::primitives::multilinear::eq_table;
@@ -102,67 +101,6 @@ unsafe fn product_payloads_avx2_vpclmul(block: &[u64], payloads: &mut [[ProductC
                     dst[js[x]] = chunk;
                 }
             }
-        }
-    }
-}
-
-/// A block's weighted sums of products at the mixed points, into a cleared accumulator.
-macro_rules! skip_block {
-    ($name:ident, $features:literal, $kernels:ident) => {
-        #[target_feature(enable = $features)]
-        unsafe fn $name(acc: &mut SkipAcc, block: &[u64], weights: &[Element]) {
-            let mut extended = [[0u32; MIXED_PADDED]; 5];
-            for r in 0..5 {
-                for z in 0..64 {
-                    let js = row_positions(r, z);
-                    for (out, &j) in extended.iter_mut().zip(&js) {
-                        // SAFETY: this function is compiled for the kernel's features.
-                        let packs = unsafe { rt::$kernels::embed(words(block, j)) };
-                        extend(&packs, out);
-                    }
-                    let row_weights = [
-                        &weights[js[0]],
-                        &weights[js[1]],
-                        &weights[js[2]],
-                        &weights[js[3]],
-                        &weights[js[4]],
-                    ];
-                    // SAFETY: this function is compiled for the kernel's features.
-                    unsafe { rt::$kernels::skip_row(acc, &extended, row_weights) };
-                }
-            }
-        }
-    };
-}
-
-skip_block!(skip_block_pclmul, "pclmulqdq", pclmul);
-skip_block!(skip_block_avx2, "avx2,pclmulqdq", avx2);
-skip_block!(
-    skip_block_avx512,
-    "avx512f,avx512bw,vpclmulqdq,gfni,pclmulqdq",
-    avx512
-);
-
-#[target_feature(enable = "avx2,vpclmulqdq,pclmulqdq")]
-unsafe fn skip_block_avx2_vpclmul(acc: &mut SkipAcc, block: &[u64], weights: &[Element]) {
-    let mut extended = [[0u32; MIXED_PADDED]; 5];
-    for r in 0..5 {
-        for z in 0..64 {
-            let js = row_positions(r, z);
-            for (out, &j) in extended.iter_mut().zip(&js) {
-                // SAFETY: AVX2 + PCLMULQDQ enabled on this function.
-                let packs = unsafe { rt::avx2::embed(words(block, j)) };
-                extend(&packs, out);
-            }
-            let row_weights = [
-                &weights[js[0]],
-                &weights[js[1]],
-                &weights[js[2]],
-                &weights[js[3]],
-                &weights[js[4]],
-            ];
-            // SAFETY: AVX2 + VPCLMULQDQ enabled on this function.
-            unsafe { rt::avx2::skip_row_vpclmul(acc, &extended, row_weights) };
         }
     }
 }
@@ -255,6 +193,7 @@ fn skip_sums_at(
         return layer.skip_sums(claim, basis, s, binary);
     }
     let weights: Vec<Element> = claim.weights.iter().map(|&w| basis.to_poly(w)).collect();
+    let skip_weights = skip_clmul::SkipWeights::new(&weights);
     let groups: Vec<Element> = eq_table(&claim.point[SKIP..])
         .iter()
         .map(|&e| basis.to_poly(e))
@@ -262,26 +201,17 @@ fn skip_sums_at(
     let avx2_vpclmul = level.multiplies_on_ymm();
     let mixed = crate::parallel::map_reduce_with_state(
         layer.n_tasks(),
-        SkipAcc::new,
+        || skip_clmul::SkipBlock::new(&skip_weights, level, avx2_vpclmul),
         || vec![[0u64; SKIP_SUM_WORDS]; MIXED],
-        |acc, total, task| {
+        |skip, total, task| {
             let (row, block) = layer.block(task);
-            acc.clear();
             // SAFETY: the CPU supports `level`, asserted above (and `vpclmulqdq` when `avx2_vpclmul`).
-            unsafe {
-                match level {
-                    Level::Portable => unreachable!("the portable level returned above"),
-                    Level::Pclmul => skip_block_pclmul(acc, block, &weights),
-                    Level::Avx2 if avx2_vpclmul => skip_block_avx2_vpclmul(acc, block, &weights),
-                    Level::Avx2 => skip_block_avx2(acc, block, &weights),
-                    Level::Avx512 => skip_block_avx512(acc, block, &weights),
-                }
-            }
+            unsafe { skip.run(block) };
             for grp in 0..GROUPS_PER_BLOCK {
                 for (i, total) in total.iter_mut().enumerate() {
                     add_mul(
                         total,
-                        &carry(&acc.get(mixed_slot(grp, i))),
+                        &skip.get(mixed_slot(grp, i)),
                         &groups[GROUPS_PER_BLOCK * row + grp],
                     );
                 }
@@ -308,6 +238,7 @@ fn skip_sums_at(
 }
 
 mod rows;
+mod skip_clmul;
 
 #[cfg(test)]
 mod tests {

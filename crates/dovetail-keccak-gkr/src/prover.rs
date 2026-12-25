@@ -281,6 +281,78 @@ impl Layer<'_> {
         self.blocks.len()
     }
 
+    #[allow(
+        clippy::similar_names,
+        reason = "the names differ by the index they carry"
+    )]
+    fn table_quad(
+        &self,
+        round: &Round,
+        rhos: &[F],
+        eq: &[F],
+        table: &mut [u64],
+        need_fourth: bool,
+    ) -> ([F; 8], F) {
+        let fold_tables = std_gf128::FoldTables::new(round.s, rhos);
+        let data = crate::kernels::GROUPS_PER_BLOCK * self.n_tasks();
+        let read = read_rows4(data, table.len() / ROW);
+        table[data * ROW..read * ROW].fill(0);
+        let ptr = crate::parallel::SendPtr(table.as_mut_ptr());
+        let sums = crate::parallel::map_reduce_with_state(
+            self.n_tasks(),
+            || (),
+            QuadSums::default,
+            |(), sums, task| {
+                let (row, block) = self.block(task);
+                // SAFETY: each index owns its 4 rows; the helper folds an index once.
+                let rows = unsafe { ptr.slice(4 * row * ROW, 4 * ROW) };
+                let (pair0, pair1) = rows.split_at_mut(2 * ROW);
+                let (row0, row1) = pair0.split_at_mut(ROW);
+                let (row2, row3) = pair1.split_at_mut(ROW);
+                let mut acc = [crate::primitives::field::Unreduced::ZERO; 8];
+                let mut sq_acc = [crate::primitives::field::Unreduced::ZERO; 4];
+                let mut fourth = crate::primitives::field::Unreduced::ZERO;
+                for r in 0..KECCAK_ROWS {
+                    let start = r * KECCAK_ROW_BITS;
+                    let (r0_lo, r0_hi) = row0.split_at_mut(BITS);
+                    let (r1_lo, r1_hi) = row1.split_at_mut(BITS);
+                    let (r2_lo, r2_hi) = row2.split_at_mut(BITS);
+                    let (r3_lo, r3_hi) = row3.split_at_mut(BITS);
+                    let d0_lo = &mut r0_lo[start..start + KECCAK_ROW_BITS];
+                    let d0_hi = &mut r0_hi[start..start + KECCAK_ROW_BITS];
+                    let d1_lo = &mut r1_lo[start..start + KECCAK_ROW_BITS];
+                    let d1_hi = &mut r1_hi[start..start + KECCAK_ROW_BITS];
+                    let d2_lo = &mut r2_lo[start..start + KECCAK_ROW_BITS];
+                    let d2_hi = &mut r2_hi[start..start + KECCAK_ROW_BITS];
+                    let d3_lo = &mut r3_lo[start..start + KECCAK_ROW_BITS];
+                    let d3_hi = &mut r3_hi[start..start + KECCAK_ROW_BITS];
+                    std_gf128::fold_keccak_row_groups(
+                        block,
+                        start,
+                        &fold_tables,
+                        [
+                            (d0_lo, d0_hi),
+                            (d1_lo, d1_hi),
+                            (d2_lo, d2_hi),
+                            (d3_lo, d3_hi),
+                        ],
+                    );
+                    round.add_keccak_row_quad(
+                        &mut acc,
+                        &mut sq_acc,
+                        &mut fourth,
+                        r,
+                        [(d0_lo, d0_hi), (d1_lo, d1_hi), (d2_lo, d2_hi), (d3_lo, d3_hi)],
+                        need_fourth,
+                    );
+                }
+                round.accumulate_quad(sums, acc, sq_acc, fourth, eq[row], need_fourth, true);
+            },
+            QuadSums::merge,
+        );
+        round.finish_quad(&sums)
+    }
+
     /// The table the remaining rounds fold, a row per group (4 groups per block for `SKIP = 3`):
     /// `T[j]`, the value at `s` of position `j`'s embeddings, folded over the group's packs at
     /// `rhos`. A block's four groups form two pairs for the first folding round, so its round
@@ -389,12 +461,30 @@ impl RoundSums {
     }
 }
 
+/// The eight quadratic sums for two successive rounds plus optional `F(t3)` on zero coordinates.
+#[derive(Clone, Copy, Default)]
+struct QuadSums {
+    terms: [crate::primitives::field::Unreduced; 8],
+    fourth: crate::primitives::field::Unreduced,
+}
+
+impl QuadSums {
+    fn merge(mut self, other: Self) -> Self {
+        for (dst, src) in self.terms.iter_mut().zip(other.terms) {
+            *dst ^= src;
+        }
+        self.fourth ^= other.fourth;
+        self
+    }
+}
+
 /// What a round needs of the claim, by word as a table row is: the position weights, and each
 /// position's constant `kappa * weights[j + 2]`, stored directly in standard `GF(2^128)`.
 struct Round {
     s: F,
     kappa: F,
     tiles: Vec<([u64; FACTOR_WORDS], [u64; FACTOR_WORDS])>,
+    dickson: Option<std_gf128::DicksonPlan>,
 }
 
 /// Store entry `j` of a row laid out by word: word `k` at `k * width + j`.
@@ -417,6 +507,7 @@ impl Round {
                 &(kappa * claim.weights[along(j, 2)]).limbs(),
             );
         }
+        let dickson = std_gf128::DicksonPlan::try_new(&claim.weights, kappa);
         Self {
             s,
             kappa,
@@ -430,7 +521,83 @@ impl Round {
                     (tile(&weights), tile(&constant))
                 })
                 .collect(),
+            dickson,
         }
+    }
+
+    /// Accumulate the 8 quad sums (and optional `F(t3)`) for Keccak row `r` across four rows.
+    #[allow(clippy::too_many_arguments)]
+    fn add_keccak_row_quad(
+        &self,
+        acc: &mut [crate::primitives::field::Unreduced; 8],
+        sq_acc: &mut [crate::primitives::field::Unreduced; 4],
+        fourth: &mut crate::primitives::field::Unreduced,
+        r: usize,
+        rows: [(&[u64], &[u64]); 4],
+        need_fourth: bool,
+    ) {
+        if let Some(dickson) = &self.dickson {
+            std_gf128::chi_row_quad_dickson(acc, sq_acc, &dickson.rows[r], rows);
+        } else {
+            let base = KECCAK_ROWS * r;
+            std_gf128::chi_row_quad_fallback(
+                acc,
+                &self.tiles[base..base + KECCAK_ROWS],
+                rows,
+                self.kappa,
+            );
+        }
+        if need_fourth {
+            let base = KECCAK_ROWS * r;
+            std_gf128::chi_row_single(
+                fourth,
+                &self.tiles[base..base + KECCAK_ROWS],
+                rows[3],
+                self.kappa,
+            );
+        }
+    }
+
+    /// Reduce a 4-row group's accumulated quad sums, fold in Dickson's square and constant terms,
+    /// scale by `eq`, and add into `sums`.
+    #[allow(clippy::too_many_arguments)]
+    fn accumulate_quad(
+        &self,
+        sums: &mut QuadSums,
+        acc: [crate::primitives::field::Unreduced; 8],
+        sq_acc: [crate::primitives::field::Unreduced; 4],
+        fourth: crate::primitives::field::Unreduced,
+        eq: F,
+        need_fourth: bool,
+        add_delta: bool,
+    ) {
+        let mut vals = acc.map(crate::primitives::field::Unreduced::reduce);
+        if let Some(dickson) = &self.dickson {
+            let sq = sq_acc.map(|s| s.reduce().square());
+            let delta = if add_delta { dickson.delta } else { F::ZERO };
+            vals[0] += sq[0] + delta;
+            vals[1] += sq[0] + sq[1];
+            vals[2] += sq[2] + delta;
+            vals[3] += sq[2] + sq[3];
+            vals[4] += sq[1] + delta;
+            vals[5] += sq[0] + sq[2];
+            vals[6] += sq[1] + sq[3];
+            vals[7] += sq[0] + sq[1] + sq[2] + sq[3];
+        }
+        for (dst, v) in sums.terms.iter_mut().zip(vals) {
+            dst.add_product(v, eq);
+        }
+        if need_fourth {
+            sums.fourth.add_product(fourth.reduce(), eq);
+        }
+    }
+
+    #[allow(clippy::unused_self)]
+    fn finish_quad(&self, sums: &QuadSums) -> ([F; 8], F) {
+        (
+            sums.terms.map(crate::primitives::field::Unreduced::reduce),
+            sums.fourth.reduce(),
+        )
     }
 
     /// Accumulate the unreduced standard-basis three-way dots for the five lanes of Keccak row `r`.
@@ -684,6 +851,245 @@ impl Round {
         };
         (self.finish(&sums), folded)
     }
+
+    /// Fold groups of four rows of `src` into one row of `dst` using weights
+    /// `w = [rho0 * (1 + rho1), (1 + rho0) * rho1, rho0 * rho1]`, and sum the next one or two
+    /// rounds while the folded rows are still hot in L1 cache.
+    #[allow(
+        clippy::similar_names,
+        reason = "the names differ by the index they carry"
+    )]
+    #[allow(clippy::too_many_arguments, reason = "fold4 carries both round-pair and final-round state")]
+    #[allow(clippy::too_many_lines, reason = "handles 1-row, 2-row, and >=4-row fold targets")]
+    fn fold4(
+        &self,
+        src: &[u64],
+        dst: &mut [u64],
+        data: usize,
+        w: [F; 3],
+        eq: &[F],
+        need_fourth: bool,
+        final_one: One,
+    ) -> (Fold4Out, usize) {
+        let next_rows = src.len() / (4 * ROW);
+        if next_rows == 1 {
+            let (dst0, dst1) = dst[..ROW].split_at_mut(BITS);
+            let s0 = src[..ROW].split_at(BITS);
+            let s1 = src[ROW..2 * ROW].split_at(BITS);
+            let s2 = src[2 * ROW..3 * ROW].split_at(BITS);
+            let s3 = src[3 * ROW..4 * ROW].split_at(BITS);
+            std_gf128::fold4_row_planes((dst0, dst1), [s0, s1, s2, s3], w, BITS);
+            return (Fold4Out::Final, 1);
+        }
+        if next_rows == 2 {
+            let (row0, row1) = dst[..2 * ROW].split_at_mut(ROW);
+            let (mut zero, mut infinity, mut endpoint) = (
+                crate::primitives::field::Unreduced::ZERO,
+                crate::primitives::field::Unreduced::ZERO,
+                crate::primitives::field::Unreduced::ZERO,
+            );
+            for r in 0..KECCAK_ROWS {
+                let start = r * KECCAK_ROW_BITS;
+                let (r00, r01) = row0.split_at_mut(BITS);
+                let (r10, r11) = row1.split_at_mut(BITS);
+                let d00 = &mut r00[start..start + KECCAK_ROW_BITS];
+                let d01 = &mut r01[start..start + KECCAK_ROW_BITS];
+                let d10 = &mut r10[start..start + KECCAK_ROW_BITS];
+                let d11 = &mut r11[start..start + KECCAK_ROW_BITS];
+                let src_row = |idx: usize| {
+                    let base = idx * ROW;
+                    (
+                        &src[base + start..base + start + KECCAK_ROW_BITS],
+                        &src[base + BITS + start..base + BITS + start + KECCAK_ROW_BITS],
+                    )
+                };
+                std_gf128::fold4_row_planes(
+                    (d00, d01),
+                    [src_row(0), src_row(1), src_row(2), src_row(3)],
+                    w,
+                    KECCAK_ROW_BITS,
+                );
+                std_gf128::fold4_row_planes(
+                    (d10, d11),
+                    [src_row(4), src_row(5), src_row(6), src_row(7)],
+                    w,
+                    KECCAK_ROW_BITS,
+                );
+                self.add_keccak_row_dots(
+                    &mut zero,
+                    &mut infinity,
+                    &mut endpoint,
+                    r,
+                    (d00, d01),
+                    (d10, d11),
+                    final_one,
+                );
+            }
+            let mut sums = RoundSums::default();
+            self.accumulate_pair(&mut sums, zero, infinity, endpoint, eq[0], final_one);
+            return (Fold4Out::Pair(self.finish(&sums)), 2);
+        }
+        let folded = read_rows4(data, 4 * next_rows) / 4;
+        dst[folded * ROW..read_rows4(folded, next_rows) * ROW].fill(0);
+        let quads = folded / 4;
+        let ptr = crate::parallel::SendPtr(dst.as_mut_ptr());
+        let workers = rayon::current_num_threads();
+        let sums = if workers > 1 && quads < 2 * workers {
+            crate::parallel::map_reduce_with_state(
+                quads * KECCAK_ROWS,
+                || (),
+                QuadSums::default,
+                |(), sums, task| {
+                    let (q, r) = (task / KECCAK_ROWS, task % KECCAK_ROWS);
+                    let start = r * KECCAK_ROW_BITS;
+                    let src_row = |idx: usize| {
+                        let base = (16 * q + idx) * ROW;
+                        (
+                            &src[base + start..base + start + KECCAK_ROW_BITS],
+                            &src[base + BITS + start..base + BITS + start + KECCAK_ROW_BITS],
+                        )
+                    };
+                    // SAFETY: each `(q, r)` task owns disjoint 320-element plane ranges in rows
+                    // `4 * q .. 4 * q + 4` of `dst`, and `map_reduce_with_state` runs each task
+                    // index once.
+                    let (d00, d01, d10, d11, d20, d21, d30, d31) = unsafe {
+                        let b0 = (4 * q) * ROW;
+                        let b1 = (4 * q + 1) * ROW;
+                        let b2 = (4 * q + 2) * ROW;
+                        let b3 = (4 * q + 3) * ROW;
+                        (
+                            ptr.slice(b0 + start, KECCAK_ROW_BITS),
+                            ptr.slice(b0 + BITS + start, KECCAK_ROW_BITS),
+                            ptr.slice(b1 + start, KECCAK_ROW_BITS),
+                            ptr.slice(b1 + BITS + start, KECCAK_ROW_BITS),
+                            ptr.slice(b2 + start, KECCAK_ROW_BITS),
+                            ptr.slice(b2 + BITS + start, KECCAK_ROW_BITS),
+                            ptr.slice(b3 + start, KECCAK_ROW_BITS),
+                            ptr.slice(b3 + BITS + start, KECCAK_ROW_BITS),
+                        )
+                    };
+                    std_gf128::fold4_row_planes(
+                        (d00, d01),
+                        [src_row(0), src_row(1), src_row(2), src_row(3)],
+                        w,
+                        KECCAK_ROW_BITS,
+                    );
+                    std_gf128::fold4_row_planes(
+                        (d10, d11),
+                        [src_row(4), src_row(5), src_row(6), src_row(7)],
+                        w,
+                        KECCAK_ROW_BITS,
+                    );
+                    std_gf128::fold4_row_planes(
+                        (d20, d21),
+                        [src_row(8), src_row(9), src_row(10), src_row(11)],
+                        w,
+                        KECCAK_ROW_BITS,
+                    );
+                    std_gf128::fold4_row_planes(
+                        (d30, d31),
+                        [src_row(12), src_row(13), src_row(14), src_row(15)],
+                        w,
+                        KECCAK_ROW_BITS,
+                    );
+                    let mut acc = [crate::primitives::field::Unreduced::ZERO; 8];
+                    let mut sq_acc = [crate::primitives::field::Unreduced::ZERO; 4];
+                    let mut fourth = crate::primitives::field::Unreduced::ZERO;
+                    self.add_keccak_row_quad(
+                        &mut acc,
+                        &mut sq_acc,
+                        &mut fourth,
+                        r,
+                        [(d00, d01), (d10, d11), (d20, d21), (d30, d31)],
+                        need_fourth,
+                    );
+                    self.accumulate_quad(sums, acc, sq_acc, fourth, eq[q], need_fourth, r == 0);
+                },
+                QuadSums::merge,
+            )
+        } else {
+            crate::parallel::map_reduce_with_state(
+                quads,
+                || (),
+                QuadSums::default,
+                |(), sums, q| {
+                    // SAFETY: each index owns its four rows of `dst`; the helper folds an index once.
+                    let quad = unsafe { ptr.slice(4 * q * ROW, 4 * ROW) };
+                    let (pair0, pair1) = quad.split_at_mut(2 * ROW);
+                    let (row0, row1) = pair0.split_at_mut(ROW);
+                    let (row2, row3) = pair1.split_at_mut(ROW);
+                    let mut acc = [crate::primitives::field::Unreduced::ZERO; 8];
+                    let mut sq_acc = [crate::primitives::field::Unreduced::ZERO; 4];
+                    let mut fourth = crate::primitives::field::Unreduced::ZERO;
+                    for r in 0..KECCAK_ROWS {
+                        let start = r * KECCAK_ROW_BITS;
+                        let (r00, r01) = row0.split_at_mut(BITS);
+                        let (r10, r11) = row1.split_at_mut(BITS);
+                        let (r20, r21) = row2.split_at_mut(BITS);
+                        let (r30, r31) = row3.split_at_mut(BITS);
+                        let d00 = &mut r00[start..start + KECCAK_ROW_BITS];
+                        let d01 = &mut r01[start..start + KECCAK_ROW_BITS];
+                        let d10 = &mut r10[start..start + KECCAK_ROW_BITS];
+                        let d11 = &mut r11[start..start + KECCAK_ROW_BITS];
+                        let d20 = &mut r20[start..start + KECCAK_ROW_BITS];
+                        let d21 = &mut r21[start..start + KECCAK_ROW_BITS];
+                        let d30 = &mut r30[start..start + KECCAK_ROW_BITS];
+                        let d31 = &mut r31[start..start + KECCAK_ROW_BITS];
+                        let src_row = |idx: usize| {
+                            let base = (16 * q + idx) * ROW;
+                            (
+                                &src[base + start..base + start + KECCAK_ROW_BITS],
+                                &src[base + BITS + start..base + BITS + start + KECCAK_ROW_BITS],
+                            )
+                        };
+                        std_gf128::fold4_row_planes(
+                            (d00, d01),
+                            [src_row(0), src_row(1), src_row(2), src_row(3)],
+                            w,
+                            KECCAK_ROW_BITS,
+                        );
+                        std_gf128::fold4_row_planes(
+                            (d10, d11),
+                            [src_row(4), src_row(5), src_row(6), src_row(7)],
+                            w,
+                            KECCAK_ROW_BITS,
+                        );
+                        std_gf128::fold4_row_planes(
+                            (d20, d21),
+                            [src_row(8), src_row(9), src_row(10), src_row(11)],
+                            w,
+                            KECCAK_ROW_BITS,
+                        );
+                        std_gf128::fold4_row_planes(
+                            (d30, d31),
+                            [src_row(12), src_row(13), src_row(14), src_row(15)],
+                            w,
+                            KECCAK_ROW_BITS,
+                        );
+                        self.add_keccak_row_quad(
+                            &mut acc,
+                            &mut sq_acc,
+                            &mut fourth,
+                            r,
+                            [(d00, d01), (d10, d11), (d20, d21), (d30, d31)],
+                            need_fourth,
+                        );
+                    }
+                    self.accumulate_quad(sums, acc, sq_acc, fourth, eq[q], need_fourth, true);
+                },
+                QuadSums::merge,
+            )
+        };
+        (Fold4Out::Quad(self.finish_quad(&sums)), folded)
+    }
+}
+
+/// Output of [`Round::fold4`]: quad sums for two more rounds, pair sums for one remaining round,
+/// or completion once folded to a single row.
+enum Fold4Out {
+    Quad(([F; 8], F)),
+    Pair((F, F, F)),
+    Final,
 }
 
 /// The rows that a fold reads of a table of `rows` rows whose rows from `data` on hold no data:
@@ -691,6 +1097,12 @@ impl Round {
 /// table has. A task folds four rows into two.
 fn read_rows(data: usize, rows: usize) -> usize {
     (4 * data.div_ceil(4).max(1)).min(rows)
+}
+
+/// The rows that a 4-to-1 fold reads of a table of `rows` rows whose rows from `data` on hold no
+/// data: each task folds sixteen rows into four.
+fn read_rows4(data: usize, rows: usize) -> usize {
+    (16 * data.div_ceil(16).max(1)).min(rows)
 }
 
 /// A round of the sumcheck over bit positions, on small tables in the standard basis: the
@@ -727,7 +1139,7 @@ fn local_fold(table: &[F], rho: F) -> Vec<F> {
         .collect()
 }
 
-/// The table the rounds after the bit-level ones fold, and the half they fold it into: reused
+/// The table the rounds after the bit-level ones fold, and the quarter they fold it into: reused
 /// from layer to layer.
 pub struct Scratch(Vec<u64>);
 
@@ -735,7 +1147,7 @@ impl Scratch {
     /// Scratch for layers whose claims have `y_vars` pack and piece coordinates.
     pub fn new(y_vars: usize) -> Self {
         let rows = 1usize << (y_vars - SKIP);
-        Self(vec![0; rows * ROW + rows * ROW / 2])
+        Self(vec![0; rows * ROW + (rows / 4).max(1) * ROW])
     }
 }
 
@@ -745,6 +1157,7 @@ impl Scratch {
     clippy::similar_names,
     reason = "Each sumcheck stage uses a distinct equality factor and coefficients."
 )]
+#[allow(clippy::too_many_lines, reason = "the layer stages follow the protocol sequentially")]
 pub fn prove_layer(
     ps: &mut ProverState,
     layer: &Layer,
@@ -794,57 +1207,169 @@ pub fn prove_layer(
 
     // The groups, blocks and pieces, directly on a standard-basis GF(2^128) table.
     let round = Round::new(claim, s, kappa);
-    let rows = 1usize << (claim.point.len() - SKIP);
+    let rem_vars = claim.point.len() - SKIP;
+    let rows = 1usize << rem_vars;
     let (mut src, mut dst) = scratch.0.split_at_mut(rows * ROW);
-    let mut values = tracing::info_span!("Tables").in_scope(|| {
-        layer.table(
-            &round,
-            &point,
-            &eq_table(&claim.point[SKIP + 1..]),
-            src,
-            if claim.point[SKIP] == F::ZERO {
-                One::Direct
-            } else {
-                One::Derived
-            },
-        )
-    });
-    let tail = tracing::info_span!("Tail").entered();
     // The rows of the table that may hold data: four per block for SKIP = 3.
     let mut data = crate::kernels::GROUPS_PER_BLOCK * layer.n_tasks();
-    for i in SKIP..claim.point.len() {
-        // Only a zero incoming coordinate needs a direct h(1) evaluation.
-        // No division by the accumulated equality factor is required.
-        let coeffs = if claim.point[i] == F::ZERO {
+    if rem_vars == 1 {
+        let one = if claim.point[SKIP] == F::ZERO {
+            One::Direct
+        } else {
+            One::Derived
+        };
+        let values = tracing::info_span!("Tables").in_scope(|| {
+            layer.table(
+                &round,
+                &point,
+                &eq_table(&claim.point[SKIP + 1..]),
+                src,
+                one,
+            )
+        });
+        let tail = tracing::info_span!("Tail").entered();
+        let coeffs = if claim.point[SKIP] == F::ZERO {
             round_coefficients(scale, values.0, values.1, values.2)
         } else {
             let (c0, c2) = (scale * values.0, scale * values.1);
-            [c0, (value + c0) * claim.point[i].inv() + c2, c2]
+            [c0, (value + c0) * claim.point[SKIP].inv() + c2, c2]
         };
-        ps.add_round_poly(&coeffs, RoundForm::Equality(claim.point[i]));
+        ps.add_round_poly(&coeffs, RoundForm::Equality(claim.point[SKIP]));
         let rho = ps.sample_at(Draw::LayerRound);
-        let eq = F::ONE + claim.point[i] + rho;
-        value = eq * poly_eval(&coeffs, rho);
-        scale *= eq;
+        scale *= F::ONE + claim.point[SKIP] + rho;
         point.push(rho);
-        let live = ROW << (claim.point.len() - i);
-        let later = eq_table(claim.point.get(i + 2..).unwrap_or(&[]));
-        (values, data) = round.fold(
-            &src[..live],
-            &mut dst[..live / 2],
+        round.fold(
+            &src[..2 * ROW],
+            &mut dst[..ROW],
             data,
             rho,
-            &later,
-            if claim.point.get(i + 1) == Some(&F::ZERO) {
-                One::Direct
-            } else {
-                One::Derived
-            },
+            &[],
+            One::Derived,
         );
-        (src, dst) = (dst, src);
+        src = dst;
+        drop(tail);
+    } else {
+        let mut state = Fold4Out::Quad(tracing::info_span!("Tables").in_scope(|| {
+            layer.table_quad(
+                &round,
+                &point,
+                &eq_table(&claim.point[SKIP + 2..]),
+                src,
+                claim.point[SKIP] == F::ZERO || claim.point[SKIP + 1] == F::ZERO,
+            )
+        }));
+        let tail = tracing::info_span!("Tail").entered();
+        let mut i = SKIP;
+        while i < claim.point.len() {
+            match state {
+                Fold4Out::Quad((terms, f3)) => {
+                    let [f0, q01, f2, q23, f1, q02, q13, q0123] = terms;
+                    let p0 = claim.point[i];
+                    let p1 = claim.point[i + 1];
+
+                    // Round `i`: interpolate across `p1` from the quad sums.
+                    let z0 = f0 + p1 * (f0 + f2);
+                    let inf0 = q01 + p1 * (q01 + q23);
+                    let coeffs0 = if p0 == F::ZERO {
+                        round_coefficients(scale, z0, inf0, f1 + p1 * (f1 + f3))
+                    } else {
+                        let (c0, c2) = (scale * z0, scale * inf0);
+                        [c0, (value + c0) * p0.inv() + c2, c2]
+                    };
+                    ps.add_round_poly(&coeffs0, RoundForm::Equality(p0));
+                    let rho0 = ps.sample_at(Draw::LayerRound);
+                    let eq0 = F::ONE + p0 + rho0;
+                    value = eq0 * poly_eval(&coeffs0, rho0);
+                    scale *= eq0;
+                    point.push(rho0);
+
+                    // Round `i + 1`: evaluate the quadratic in `rho0` directly from the same 8 sums.
+                    let quad_at = |zero: F, one: F, inf: F| {
+                        zero + rho0 * (zero + one) + (rho0.square() + rho0) * inf
+                    };
+                    let z1 = quad_at(f0, f1, q01);
+                    let inf1 = quad_at(q02, q13, q0123);
+                    let coeffs1 = if p1 == F::ZERO {
+                        round_coefficients(scale, z1, inf1, quad_at(f2, f3, q23))
+                    } else {
+                        let (c0, c2) = (scale * z1, scale * inf1);
+                        [c0, (value + c0) * p1.inv() + c2, c2]
+                    };
+                    ps.add_round_poly(&coeffs1, RoundForm::Equality(p1));
+                    let rho1 = ps.sample_at(Draw::LayerRound);
+                    let eq1 = F::ONE + p1 + rho1;
+                    value = eq1 * poly_eval(&coeffs1, rho1);
+                    scale *= eq1;
+                    point.push(rho1);
+
+                    let live = ROW << (claim.point.len() - i);
+                    let w = [
+                        rho0 * (F::ONE + rho1),
+                        (F::ONE + rho0) * rho1,
+                        rho0 * rho1,
+                    ];
+                    let rem_after = claim.point.len() - (i + 2);
+                    let (later, need_fourth, final_one) = if rem_after >= 2 {
+                        (
+                            eq_table(&claim.point[i + 4..]),
+                            claim.point[i + 2] == F::ZERO || claim.point[i + 3] == F::ZERO,
+                            One::Derived,
+                        )
+                    } else if rem_after == 1 {
+                        (
+                            vec![F::ONE],
+                            false,
+                            if claim.point[i + 2] == F::ZERO {
+                                One::Direct
+                            } else {
+                                One::Derived
+                            },
+                        )
+                    } else {
+                        (Vec::new(), false, One::Derived)
+                    };
+                    (state, data) = round.fold4(
+                        &src[..live],
+                        &mut dst[..live / 4],
+                        data,
+                        w,
+                        &later,
+                        need_fourth,
+                        final_one,
+                    );
+                    (src, dst) = (dst, src);
+                    i += 2;
+                }
+                Fold4Out::Pair(values) => {
+                    let p = claim.point[i];
+                    let coeffs = if p == F::ZERO {
+                        round_coefficients(scale, values.0, values.1, values.2)
+                    } else {
+                        let (c0, c2) = (scale * values.0, scale * values.1);
+                        [c0, (value + c0) * p.inv() + c2, c2]
+                    };
+                    ps.add_round_poly(&coeffs, RoundForm::Equality(p));
+                    let rho = ps.sample_at(Draw::LayerRound);
+                    scale *= F::ONE + p + rho;
+                    point.push(rho);
+                    round.fold(
+                        &src[..2 * ROW],
+                        &mut dst[..ROW],
+                        data,
+                        rho,
+                        &[],
+                        One::Derived,
+                    );
+                    (src, dst) = (dst, src);
+                    state = Fold4Out::Final;
+                    i += 1;
+                }
+                Fold4Out::Final => unreachable!("loop terminates after final fold"),
+            }
+        }
+        drop(tail);
     }
     let table = &src[..ROW];
-    drop(tail);
 
     let standard = (0..BITS)
         .map(|j| F::new(table[j], table[BITS + j]))
